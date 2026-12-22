@@ -1,16 +1,16 @@
 <!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8">
-<title>Cockpit</title>
-<meta name="claude:search" content="Ein Außendienst-Cockpit fürs Handy: Reisen anlegen, Zeiten für Anreise, Vor-Ort-Tage und Abreise eintragen, Terminabschlussberichte ausfüllen und auf dem Display unterschreiben lassen, Belege scannen, Spesen verfolgen, Außendienstprämie berechnen und Tage je Kunde auswerten. Startseite mit fünf Kacheln, marineblau mit Orange.">
+<title>Außenposten</title>
+<meta name="claude:search" content="Außenposten, ein Außendienst-Cockpit fürs Handy: Reisen anlegen, Zeiten für Anreise, Vor-Ort-Tage und Abreise eintragen, Terminabschlussberichte ausfüllen und auf dem Display unterschreiben lassen, Belege scannen, Spesen verfolgen, Außendienstprämie berechnen und Tage je Kunde auswerten und Urlaub mit Resturlaub verwalten. Startseite mit sechs Kacheln, marineblau mit Orange.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1b3e78">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Cockpit">
+<meta name="apple-mobile-web-app-title" content="Außenposten">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="app.css">
 </head><body>
-<header><img src="logo-icon.png" alt="Translogica" width="28" height="28"><h1 id="titel">Cockpit</h1><span id="avatar" aria-hidden="true" hidden></span><button data-act="einstellungen" class="rund" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
+<header><img src="logo-icon.png" alt="Translogica" width="28" height="28"><h1 id="titel">Außenposten</h1><span id="avatar" aria-hidden="true" hidden></span><button data-act="einstellungen" class="rund" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
 <p id="demo" hidden>Vorschau mit Beispieldaten. Bitte keine echten Belege eintragen.</p>
 <main id="main"></main>
 <nav aria-label="Bereiche">
@@ -28,5 +28,5 @@
 <input type="file" id="datei" accept="image/*,application/pdf" hidden>
 <input type="file" id="papier" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg" hidden>
 <input type="file" id="import" accept=".json,application/json" hidden>
-<script src="scan.js"></script><script src="cockpit.js"></script><script src="auswertung.js"></script><script src="app.js"></script>
+<script src="scan.js"></script><script src="cockpit.js"></script><script src="auswertung.js"></script><script src="urlaub.js"></script><script src="app.js"></script>
 </body></html>

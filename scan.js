@@ -217,7 +217,7 @@ async function pdfAusJpg(titel, jpgs, [w, h]) {
   const obj = (n, kopf, strom) => { pos[n] = laenge; dazu(`${n} 0 obj\n${kopf}\n`); if (strom) { dazu('stream\n'); dazu(strom); dazu('\nendstream\n'); } dazu('endobj\n'); };
   const hexa = '<FEFF' + titel.split('').map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>', S = i => 4 + i * 3;
   dazu('%PDF-1.4\n'); dazu(new Uint8Array([37, 226, 227, 207, 211, 10]));
-  obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(2, `<</Type/Pages/Count ${jpgs.length}/Kids[${jpgs.map((_, i) => S(i) + ' 0 R').join(' ')}]>>`); obj(3, `<</Title ${hexa}/Producer(Cockpit)>>`);
+  obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(2, `<</Type/Pages/Count ${jpgs.length}/Kids[${jpgs.map((_, i) => S(i) + ' 0 R').join(' ')}]>>`); obj(3, `<</Title ${hexa}/Producer(Aussenposten)>>`);
   for (let i = 0; i < jpgs.length; i++) {
     const jpg = new Uint8Array(await jpgs[i].arrayBuffer()), n = S(i), inhalt = enc.encode('q 595.28 0 0 841.89 0 0 cm /B Do Q');
     obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</B ${n + 1} 0 R>>>>/Contents ${n + 2} 0 R>>`);

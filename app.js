@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 12;
+const VERSION = 15;
 const $ = s => document.querySelector(s);
 const VORSCHAU = self !== top || location.hash === '#demo';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -14,9 +14,9 @@ const KAT = ['Hotel', 'Bahn, Flug, Taxi', 'Tanken, Parken', 'Essen, Bewirtung', 
 
 /* ---------- Speicher: IndexedDB auf dem Gerät ---------- */
 let DB, belege = [], reisen = [], versand = [], E = { id: 'e', name: '', kuerzel: '', email: '', versatz: 1, waehrung: 'EUR', titel: 'Spesenabrechnung' };
-const STORES = ['belege', 'reisen', 'versand', 'einst', 'zeiten', 'berichte'];
+const STORES = ['belege', 'reisen', 'versand', 'einst', 'zeiten', 'berichte', 'urlaub'];
 const oeffne = () => new Promise((ok, no) => {
-  const r = indexedDB.open(VORSCHAU ? 'spesen-vorschau' : 'spesen', 2);
+  const r = indexedDB.open(VORSCHAU ? 'spesen-vorschau' : 'spesen', 3);
   r.onupgradeneeded = () => STORES.forEach(n => r.result.objectStoreNames.contains(n) || r.result.createObjectStore(n, { keyPath: 'id' }));
   r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error);
 });
@@ -46,6 +46,7 @@ const monatWahl = (id, l, extra = '') => {
 const setzeMonat = (l, m) => { l.forEach(b => b.monat = m); return tx(['belege'], s => l.forEach(b => s('belege').put(b))).catch(fehlerSpeichern); };
 // Übernimmt Daten aus der ersten Version (Datum und Erstattung standen dort am Versand).
 function migriere() {
+  uMigriere();
   for (const z of zeiten) z.nachgetragenAm ??= '';
   for (const r of reisen) { r.kunde ??= r.name; if (r.typ !== 'intern') r.typ = 'extern'; r.ort ??= ''; r.vorVon ||= r.von || ''; r.vorBis ||= r.bis || ''; }
   for (const b of belege) {
@@ -76,7 +77,7 @@ const vZeile = v => {
 const leer = (t, p, act, l) => `<div class="leer"><h3>${t}</h3><p>${p}</p>${act ? `<button class="btn haupt" data-act="${act}">${l}</button>` : ''}</div>`;
 
 const ANSICHT = {
-  ...C_ANSICHT, ...A_ANSICHT,
+  ...C_ANSICHT, ...A_ANSICHT, ...U_ANSICHT,
   uebersicht() {
     const warten = belege.filter(b => status(b) !== 'erstattet'), da = belege.filter(b => status(b) === 'erstattet'), daM = b => b.erstattetAm.slice(0, 7), jetzt = heuteM();
     const von = [jetzt, ...da.map(daM)].sort()[0], ab = von < monatPlus(-11) ? monatPlus(-11) : von, bis = [monatPlus(3), ...warten.map(eMonat)].sort().pop();
@@ -108,8 +109,8 @@ const ANSICHT = {
 function zeige() {
   $('#avatar').textContent = E.kuerzel.slice(0, 3); $('#avatar').hidden = !E.kuerzel;
   const spesen = ['uebersicht', 'belege', 'versand'].includes(tab);
-  $('#titel').textContent = { start: 'Cockpit', reisen: 'Reisen', zeiten: 'Zeiterfassung', praemie: 'Außendienstprämie', auswertung: 'Auswertung' }[tab] || 'Spesen';
-  document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === tab || (spesen && b.dataset.tab === 'uebersicht') || (['praemie', 'auswertung'].includes(tab) && b.dataset.tab === 'start') ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('#titel').textContent = { start: 'Außenposten', reisen: 'Reisen', zeiten: 'Zeiterfassung', praemie: 'Außendienstprämie', auswertung: 'Auswertung', urlaub: 'Urlaub' }[tab] || 'Spesen';
+  document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === tab || (spesen && b.dataset.tab === 'uebersicht') || (['praemie', 'auswertung', 'urlaub'].includes(tab) && b.dataset.tab === 'start') ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const links = $('.monate')?.scrollLeft; $('#main').innerHTML = (spesen ? `<div class="sub">${[['uebersicht', 'Übersicht'], ['belege', 'Belege'], ['versand', 'Versand']].map(([k, t]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="true"' : ''}>${t}</button>`).join('')}</div>` : '') + ANSICHT[tab]();
   const leiste = $('.monate'); if (leiste) leiste.scrollLeft = (leisteTab === tab ? links : null) ?? Math.max(0, ((tab === 'praemie' && leiste.querySelector('[aria-pressed=true]') || leiste.querySelector(`[aria-label^="${monatName(heuteM())}"]`))?.offsetLeft || 0) - leiste.offsetLeft - 70); leisteTab = tab;
 }
@@ -332,7 +333,7 @@ function versandDetail(v) {
 function einstellungen() {
   rette(); oeffneDlg('Einstellungen', `<form id="ef" onsubmit="return false">${feld('name', 'Dein Name', E.name, 'text', 'autocomplete="name"')}${feld('kuerzel', 'Kürzel', E.kuerzel, 'text', 'maxlength="10"')}${feld('email', 'E-Mail der Buchhaltung', E.email, 'email')}${feld('titel', 'Überschrift des Vermerks', E.titel)}${iphone ? '' : feld('betreffV', 'Betreff der E-Mail', E.betreffV ?? BETREFF)}<label>Text der E-Mail<textarea id="textV" rows="9">${esc(E.textV ?? TEXT)}</textarea></label><p style="color:var(--t3);margin-top:6px">Die App füllt aus: {Name}, {Kürzel}, {Summe}, {Anzahl}, {Datum}, {Liste}</p><button type="button" class="btn voll" id="vstandard">Standardtext wiederherstellen</button><div class="zwei">${'<label>Erstattung meist<select id="versatz">' + ['Im selben Monat', 'Im Folgemonat', 'Nach 2 Monaten', 'Nach 3 Monaten'].map((t, i) => `<option value="${i}" ${i === +E.versatz ? 'selected' : ''}>${t}</option>`).join('') + '</select></label>'}<label>Währung<select id="waehrung"><option ${E.waehrung === 'EUR' ? 'selected' : ''}>EUR</option><option ${E.waehrung === 'CHF' ? 'selected' : ''}>CHF</option></select></label></div></form>
     <h2>Briefpapier für Berichte</h2><p style="color:var(--t3)">Wähle einmal eure Word-Vorlage aus. Das Briefpapier bleibt auf dem Handy.</p><button type="button" class="btn voll" data-act="papierWahl">Word-Vorlage auswählen</button><p id="papierda" style="color:var(--t3);margin-top:6px">${briefpapier ? 'Geladen' : 'Noch nicht geladen'}</p>
-    <h2>Datensicherung</h2><p>Belege, Zeiten und Berichte liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div><p class="hinweis rot" id="vfehlt" hidden>Im Repository fehlt der Ordner „vendor“ oder ein Teil davon. Ohne ihn funktionieren Texterkennung und PDF-Import nicht.</p><p style="color:var(--t3);margin-top:22px">Cockpit Version ${VERSION}</p>`);
+    <h2>Datensicherung</h2><p>Belege, Zeiten, Berichte und Urlaub liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div><p class="hinweis rot" id="vfehlt" hidden>Im Repository fehlt der Ordner „vendor“ oder ein Teil davon. Ohne ihn funktionieren Texterkennung und PDF-Import nicht.</p><p style="color:var(--t3);margin-top:22px">Außenposten Version ${VERSION}</p>`);
   if (!VORSCHAU) Promise.all(['tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'deu.traineddata.gz', 'pdf.min.js', 'jspdf.umd.min.js'].map(f => fetch('vendor/' + f, { method: 'HEAD' }))).then(a => { if ($('#vfehlt')) $('#vfehlt').hidden = !a.some(x => x.status === 404); }, () => { });
   delete dlg.dataset.beleg;
   $('#vstandard').onclick = () => { delete E.betreffV; delete E.textV; if (!iphone) $('#betreffV').value = BETREFF; $('#textV').value = TEXT; sichere('einst', E); toast('Standardtext wiederhergestellt'); };
@@ -341,9 +342,9 @@ function einstellungen() {
 const alsPuffer = t => { if (!/^data:image\/\w+;base64,/.test(t)) throw Error('Bild'); return Uint8Array.from(atob(t.split(',')[1]), c => c.charCodeAt(0)).buffer; };
 async function exportiere() {
   toast('Sicherung wird erstellt …', 9000);
-  const teile = ['{"app":"spesenbuch","version":1,"einst":' + JSON.stringify(E) + ',"reisen":' + JSON.stringify(reisen) + ',"versand":' + JSON.stringify(versand) + ',"zeiten":' + JSON.stringify(zeiten) + ',"berichte":' + JSON.stringify(berichte) + ',"briefpapier":' + JSON.stringify(briefpapier ? await alsText(briefpapier) : '') + ',"belege":['];
+  const teile = ['{"app":"spesenbuch","version":1,"einst":' + JSON.stringify(E) + ',"reisen":' + JSON.stringify(reisen) + ',"versand":' + JSON.stringify(versand) + ',"zeiten":' + JSON.stringify(zeiten) + ',"berichte":' + JSON.stringify(berichte) + ',"urlaub":' + JSON.stringify(urlaub) + ',"briefpapier":' + JSON.stringify(briefpapier ? await alsText(briefpapier) : '') + ',"belege":['];
   for (const [i, b] of belege.entries()) teile.push((i ? ',' : '') + JSON.stringify({ ...b, seiten: await Promise.all(b.seiten.map(alsText)) }));
-  const datei = new File([...teile, ']}'], `Cockpit Sicherung ${iso()}.json`, { type: 'application/json' }), u = URL.createObjectURL(datei);
+  const datei = new File([...teile, ']}'], `Außenposten Sicherung ${iso()}.json`, { type: 'application/json' }), u = URL.createObjectURL(datei);
   rette(); frageD.innerHTML = `<h2>Sicherung bereit</h2><p>${anz(belege.length)}, ${(datei.size / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB</p><a class="btn haupt voll" style="color:#fff;text-decoration:none" href="${u}" download="${datei.name}">Datei speichern</a><button class="btn voll">Schließen</button>`;
   frageD.showModal(); frageD.onclose = () => { rette(); setTimeout(() => URL.revokeObjectURL(u), 60000); }; frageD.querySelector('button').onclick = () => frageD.close();
   frageD.querySelector('a').onclick = () => { E.gesichert = iso(); sichere('einst', E); if ($('#letzte')) $('#letzte').textContent = 'Letzte Sicherung: ' + tag(E.gesichert); };
@@ -351,13 +352,13 @@ async function exportiere() {
 async function importiere(f) {
   try {
     const d = JSON.parse(await f.text()); if (d.app !== 'spesenbuch' || ![d.belege, d.reisen, d.versand].every(Array.isArray)) throw Error('Format');
-    d.zeiten ??= []; d.berichte ??= []; if (![d.zeiten, d.berichte].every(Array.isArray) || !d.zeiten.every(z => ART[z.art] && /^\d{4}-\d\d-\d\d$/.test(z.datum) && /^\d\d:\d\d$/.test(z.von) && /^\d\d:\d\d$/.test(z.bis) && Number.isFinite(+z.pause || 0) && /^(\d{4}-\d\d-\d\d)?$/.test(z.nachgetragenAm || '')) || !d.berichte.every(b => b.felder && Array.isArray(b.themen))) throw Error('Format');
+    d.zeiten ??= []; d.berichte ??= []; d.urlaub ??= []; if (![d.zeiten, d.berichte, d.urlaub].every(Array.isArray) || !d.zeiten.every(z => ART[z.art] && /^\d{4}-\d\d-\d\d$/.test(z.datum) && /^\d\d:\d\d$/.test(z.von) && /^\d\d:\d\d$/.test(z.bis) && Number.isFinite(+z.pause || 0) && /^(\d{4}-\d\d-\d\d)?$/.test(z.nachgetragenAm || '')) || !d.urlaub.every(u => /^\d{4}-\d\d-\d\d$/.test(u.von) && /^\d{4}-\d\d-\d\d$/.test(u.bis) && Number.isFinite(u.tage)) || !d.berichte.every(b => b.felder && Array.isArray(b.themen))) throw Error('Format');
     d.zeiten.forEach(z => z.pause = +z.pause || 0); const papier = d.briefpapier ? alsPuffer(d.briefpapier) : briefpapier;
-    if (![...d.belege, ...d.reisen, ...d.versand, ...d.zeiten, ...d.berichte].every(x => /^[\w-]{1,40}$/.test(x.id))) throw Error('Kennung');
+    if (![...d.belege, ...d.reisen, ...d.versand, ...d.zeiten, ...d.berichte, ...d.urlaub].every(x => /^[\w-]{1,40}$/.test(x.id))) throw Error('Kennung');
     const bs = d.belege.map(b => ({ ...b, seiten: b.seiten.map(alsPuffer) }));
-    if (!await frage('Sicherung einspielen?', `${anz(bs.length)} aus der Datei ersetzen alle Belege, Reisen, Zeiten und Berichte auf diesem Gerät.`, 'Ersetzen', true)) return;
-    await tx(STORES, s => { for (const [n, l] of [['belege', bs], ['reisen', d.reisen], ['versand', d.versand], ['zeiten', d.zeiten], ['berichte', d.berichte], ['einst', [{ ...E, ...d.einst, id: 'e' }, ...(papier ? [{ id: 'briefpapier', bild: papier }] : [])]]]) { s(n).clear(); l.forEach(o => s(n).put(o)); } });
-    belege = bs; reisen = d.reisen; versand = d.versand; zeiten = d.zeiten; berichte = d.berichte; briefpapier = papier; E = { ...E, ...d.einst, id: 'e' }; migriere();
+    if (!await frage('Sicherung einspielen?', `${anz(bs.length)} aus der Datei ersetzen alle Belege, Reisen, Zeiten, Berichte und Urlaube auf diesem Gerät.`, 'Ersetzen', true)) return;
+    await tx(STORES, s => { for (const [n, l] of [['belege', bs], ['reisen', d.reisen], ['versand', d.versand], ['zeiten', d.zeiten], ['berichte', d.berichte], ['urlaub', d.urlaub], ['einst', [{ ...E, ...d.einst, id: 'e' }, ...(papier ? [{ id: 'briefpapier', bild: papier }] : [])]]]) { s(n).clear(); l.forEach(o => s(n).put(o)); } });
+    belege = bs; reisen = d.reisen; versand = d.versand; zeiten = d.zeiten; berichte = d.berichte; urlaub = d.urlaub; briefpapier = papier; E = { ...E, ...d.einst, id: 'e' }; migriere();
     if (dlg.open) dlg.close(); zeige(); toast('Sicherung eingespielt');
   } catch (e) { console.error(e); toast('Das ist keine gültige Sicherung. Es wurde nichts geändert.', 5000); }
 }
@@ -365,7 +366,7 @@ async function importiere(f) {
 /* ---------- Aktionen ---------- */
 const nach = (l, id) => l.find(x => x.id === id);
 const AKT = {
-  ...C_AKT, ...A_AKT,
+  ...C_AKT, ...A_AKT, ...U_AKT,
   zu: () => zurueck ? zurueck() : dlg.close(), einstellungen, senden, export: exportiere, importWahl: () => $('#import').click(),
   neu() {
     rette(); frageD.innerHTML = '<h2>Neuer Beleg</h2><button class="btn haupt voll">Foto aufnehmen</button><button class="btn voll">Bild oder PDF wählen</button><button class="btn voll">Abbrechen</button>';
@@ -390,7 +391,9 @@ for (const id of ['kamera', 'datei', 'import', 'papier']) $('#' + id).onchange =
 
 /* ---------- Beispieldaten nur für die Vorschau ---------- */
 async function beispiele() {
-  E = { ...E, name: 'Mara Krüger', kuerzel: 'MK', email: 'buchhaltung@example.com', saetze: [{ ab: '0000-00', satz: 1500 }] };
+  E = { ...E, name: 'Mara Krüger', kuerzel: 'MK', email: 'buchhaltung@example.com', saetze: [{ ab: '0000-00', satz: 1500 }], urlaub: { [apJahr(heuteM())]: { anspruch: 30, uebertrag: 2 } } };
+  const mo = d => { while (new Date(d + 'T12:00').getDay() !== 1) d = tagPlus(d, 1); return d; }, u1 = mo(plus(-68)), u2 = mo(plus(5)), u3 = mo(plus(95));
+  urlaub = [['u1', u1, 4, 'Herbsturlaub'], ['u2', u2, 4, 'Skiurlaub'], ['u3', u3, 11, 'Osterurlaub']].map(([id, von, n, notiz]) => ({ id, von, bis: tagPlus(von, n), notiz, eigen: false, tage: arbeitstage(von, tagPlus(von, n)).n }));
   reisen = [['r1', 'Müller Logistik', 'Hamburg', -9, -7, 'Go-Live'], ['r2', 'Berger Transporte', 'München', -40, -37, 'Workshop'], ['r3', 'Berger Transporte', 'Ulm', -1, 1, 'Schulung Disposition'], ['r4', 'Zentrale', 'Kempten', -20, -18, 'Teamtreffen', 'intern']].map(([id, kunde, ort, a, b, grund, typ = 'extern']) => ({ id, typ, kunde, ort, name: kunde + ', ' + ort, von: plus(a), vorVon: plus(a + 1), vorBis: plus(b), bis: plus(b), grund }));
   zeiten = [['r1', 'anreise', -9, '13:00', '18:30', 0], ['r1', 'vorort', -8, '08:00', '16:30', 30], ['r1', 'vorort', -7, '08:00', '13:00', 0], ['r1', 'abreise', -7, '13:30', '19:00', 15], ['r3', 'anreise', -1, '15:00', '17:10', 0], ['r2', 'anreise', -40, '14:00', '17:30', 0], ['r2', 'vorort', -39, '08:30', '17:00', 45], ['r2', 'vorort', -38, '08:30', '17:00', 45], ['r2', 'vorort', -37, '08:30', '12:30', 0], ['r2', 'abreise', -37, '13:00', '16:30', 0], ['r4', 'anreise', -20, '16:00', '18:00', 0], ['r4', 'vorort', -19, '09:00', '16:00', 60], ['r4', 'vorort', -18, '09:00', '12:00', 0], ['r4', 'abreise', -18, '12:30', '14:30', 0]].map(([reiseId, art, d, von, bis, pause], i) => ({ id: 'z' + i, reiseId, art, datum: plus(d), von, bis, pause, notiz: '', nachgetragenAm: d < -30 ? plus(-30) : '' }));
   versand = [{ id: 'v1', datum: plus(-34), empfaenger: E.email }, { id: 'v2', datum: plus(-28), empfaenger: E.email }, { id: 'v3', datum: plus(-60), empfaenger: E.email }, { id: 'v4', datum: plus(-70), empfaenger: E.email }];
@@ -406,11 +409,11 @@ async function beispiele() {
 }
 (async () => {
   try {
-    DB = await oeffne(); [belege, reisen, versand, zeiten, berichte] = await Promise.all(['belege', 'reisen', 'versand', 'zeiten', 'berichte'].map(alle)); const einst = await alle('einst'); Object.assign(E, einst.find(x => x.id === 'e')); briefpapier = einst.find(x => x.id === 'briefpapier')?.bild || null; migriere();
+    DB = await oeffne(); [belege, reisen, versand, zeiten, berichte, urlaub] = await Promise.all(['belege', 'reisen', 'versand', 'zeiten', 'berichte', 'urlaub'].map(alle)); const einst = await alle('einst'); Object.assign(E, einst.find(x => x.id === 'e')); briefpapier = einst.find(x => x.id === 'briefpapier')?.bild || null; migriere();
     // Fotos aus älteren Versionen (Blob) in das haltbare Format umwandeln
     for (const b of belege) if (b.seiten.some(s => s instanceof Blob)) try { b.seiten = await Promise.all(b.seiten.map(async s => s instanceof Blob ? s.arrayBuffer() : s)); await sichere('belege', b); } catch (e) { console.warn('Bild nicht lesbar', b.id, e); }
   } catch (e) { console.error(e); if (!VORSCHAU) toast('Kein Speicherzugriff. Bitte nicht im privaten Modus öffnen.', 15000); }
-  if (VORSCHAU) { $('#demo').hidden = false; if (!belege.length) { await document.fonts.load('500 40px Ubuntu').catch(() => { }); await beispiele(); await tx(STORES, s => { zeiten.forEach(o => s('zeiten').put(o)); belege.forEach(o => s('belege').put(o)); reisen.forEach(o => s('reisen').put(o)); versand.forEach(o => s('versand').put(o)); s('einst').put(E); }).catch(console.error); } }
+  if (VORSCHAU) { $('#demo').hidden = false; if (!belege.length) { await document.fonts.load('500 40px Ubuntu').catch(() => { }); await beispiele(); await tx(STORES, s => { zeiten.forEach(o => s('zeiten').put(o)); urlaub.forEach(o => s('urlaub').put(o)); belege.forEach(o => s('belege').put(o)); reisen.forEach(o => s('reisen').put(o)); versand.forEach(o => s('versand').put(o)); s('einst').put(E); }).catch(console.error); } }
   else { navigator.storage?.persist?.().catch(() => { }); if (navigator.serviceWorker) {
     const hatte = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js').catch(console.error);
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hatte && !dlg.open && !frageD.open) location.reload(); });

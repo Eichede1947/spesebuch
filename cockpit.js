@@ -45,7 +45,8 @@ const C_ANSICHT = {
       ${kachel('zeiten', '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3.5 2"/>', 'Zeiterfassung', std(sumZeit(z)), `${monatName(m)}${zeiten.some(zOffen) ? `, ${zeiten.filter(zOffen).length} nachzutragen` : ''}`)}
       ${kachel('uebersicht', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>', 'Spesen', geld(summe(offen)), `${anz(offen.length)} noch nicht erstattet`)}
       ${kachel('praemie', '<circle cx="12" cy="12" r="8"/><path d="M15.5 8.8a4.4 4.4 0 1 0 0 6.4M7.5 11h5M7.5 13.4h5"/>', 'Außendienstprämie', (E.saetze || []).length ? geld(sumPraemie(praemienZeiten(m))) : '–', (E.saetze || []).length ? `${monatName(m)}, Zeitraum ${apKurz(apJahr(m))}: ${geld(sumPraemie(apZeiten(apJahr(m))))}` : 'Stundensatz fehlt noch')}
-      ${kachel('auswertung', '<path d="M5 20V11M12 20V4M19 20v-6M3 20h18"/>', 'Auswertung', tageText(tageZahl(ext)), `Im Außendienst ${h.slice(0, 4)}`)}</div>
+      ${kachel('auswertung', '<path d="M5 20V11M12 20V4M19 20v-6M3 20h18"/>', 'Auswertung', tageText(tageZahl(ext)), `Im Außendienst ${h.slice(0, 4)}`)}
+      ${kachel('urlaub', '<circle cx="12" cy="12" r="4"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/>', ...uKachel())}</div>
       ${heute.length ? `<h2>Heute noch einzutragen</h2><ul>${heute.join('')}</ul>` : ''}`;
   },
   reisen() {
