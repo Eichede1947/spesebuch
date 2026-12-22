@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 6;
+const VERSION = 8;
 const $ = s => document.querySelector(s);
 const VORSCHAU = self !== top || location.hash === '#demo';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -250,18 +250,18 @@ const fuelle = (vorlage, w) => {
 };
 const JE_MAIL = 10; // Chrome auf Android teilt höchstens 10 Dateien auf einmal, das iPhone kennt diese Grenze nicht.
 
+const iphone = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 function senden(reiseId) {
   const l = belege.filter(b => status(b) === 'offen' && !fehlt(b).length && (!reiseId || b.reiseId === reiseId)).sort((a, b) => a.datum.localeCompare(b.datum));
   rette(); oeffneDlg('Belege versenden', `<form id="sf" novalidate>${VORSCHAU && self !== top ? '<p class="hinweis">In der Vorschau lässt sich nichts versenden. In der installierten App öffnet der Knopf unten das Teilen-Menü mit Outlook.</p>' : ''}
     ${l.map(b => `<label class="check"><input type="checkbox" name="b" value="${esc(b.id)}" checked><span>${esc(b.haendler || 'Beleg')}<small>${tag(b.datum)}${reise(b) ? ' · ' + esc(reise(b).name) : ''}</small></span><span class="betrag">${geld(b.betrag)}</span></label>`).join('')}
     <h2 id="sgesamt"></h2>${monatWahl('smonat', l)}
-    <h2>E-Mail</h2>${feld('sempf', 'An', E.email, 'email', 'autocomplete="email" autocapitalize="off"')}${feld('sbetreff', 'Betreff', '')}<label>Text<textarea id="stext" rows="10"></textarea></label>
+    <h2>E-Mail</h2>${feld('sempf', 'An', E.email, 'email', 'autocomplete="email" autocapitalize="off"')}${iphone ? '' : feld('sbetreff', 'Betreff', '')}<label>Text<textarea id="stext" rows="10"></textarea></label>
     <label class="check"><input type="checkbox" id="suebersicht"><span>Übersicht beilegen<small>Zusätzliche Datei mit Liste und Summe</small></span></label>
     <p class="hinweis rot" id="sfehler" role="alert" hidden></p><button class="btn cta voll" id="sbau" disabled>Dateien werden erstellt …</button>
-    <p style="color:var(--t3);margin-top:8px">Wähle im Teilen-Menü Outlook. Die Adresse wird dabei kopiert, füge sie dort bei „An“ ein.</p>
+    <p style="color:var(--t3);margin-top:8px">${iphone ? 'Wähle im Teilen-Menü Outlook. Die Dateien hängen dann schon an, der Betreff bleibt leer. Der Text ist kopiert: Tippe in Outlook lange in das Textfeld und wähle „Einsetzen“. Die Adresse gibst du bei „An“ ein.' : 'Wähle im Teilen-Menü Outlook. Die Adresse wird dabei kopiert, füge sie dort bei „An“ ein.'}</p>
     <ul id="sdateien" hidden></ul><button type="button" class="btn voll" id="fix" hidden>Als versendet markieren</button></form>`, 'Abbrechen');
   delete dlg.dataset.beleg;
-  const iphone = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const k = $('#sbau'), fertigePdf = new Map(), eigen = new Set(); let lauf = 0, t, pakete = [], dran = 0, urls = [], ohneKopie = false;
   const wahl = () => l.filter(b => $(`#sf input[value="${b.id}"]`).checked), da = () => k.isConnected;
   const fehler = m => { $('#sfehler').textContent = m || ''; $('#sfehler').hidden = !m; };
@@ -301,7 +301,7 @@ function senden(reiseId) {
   const neu = () => {
     const w = wahl(); $('#sgesamt').textContent = `${anz(w.length)}, ${geld(summe(w))}`;
     // Selbst geänderte Felder bleiben unangetastet.
-    if (!eigen.has('sbetreff')) $('#sbetreff').value = fuelle(E.betreffV ?? BETREFF, w);
+    if (!iphone && !eigen.has('sbetreff')) $('#sbetreff').value = fuelle(E.betreffV ?? BETREFF, w);
     if (!eigen.has('stext')) $('#stext').value = fuelle(E.textV ?? TEXT, w);
     clearTimeout(t); lauf++; k.disabled = true; t = setTimeout(baue, 150);
   };
@@ -322,11 +322,13 @@ function senden(reiseId) {
   $('#fix').onclick = markiere;
   $('#sf').onsubmit = ev => {
     ev.preventDefault(); if (k.disabled || !pakete.length) return;
-    const empf = $('#sempf').value.trim(), betreff = $('#sbetreff').value.trim(), text = $('#stext').value;
+    const empf = $('#sempf').value.trim(), betreff = $('#sbetreff')?.value.trim() || '', text = $('#stext').value;
     if (!/^\S+@\S+\.\S+$/.test(empf)) { fehler('Bitte gib unter „An“ eine E-Mail-Adresse ein.'); return $('#sempf').focus(); }
     fehler(); if (!E.email) { E.email = empf; sichere('einst', E); }
-    if (!ohneKopie) navigator.clipboard?.writeText(empf).catch(() => { });
-    navigator.share({ files: pakete[dran], title: betreff + (pakete.length > 1 ? ` (${dran + 1}/${pakete.length})` : ''), text }).then(async () => {
+    const titel = betreff + (pakete.length > 1 ? ` (${dran + 1}/${pakete.length})` : '');
+    if (!ohneKopie) navigator.clipboard?.writeText(iphone ? text : empf).catch(() => { });
+    // Outlook auf dem iPhone ignoriert title und schreibt text in die Betreffzeile. Dort gehen deshalb nur die Dateien mit, die Betreffzeile bleibt leer. Der Mailtext liegt in der Zwischenablage.
+    navigator.share(iphone ? { files: pakete[dran] } : { files: pakete[dran], title: titel, text }).then(async () => {
       if (!da()) return;
       if (dran + 1 < pakete.length) { dran++; return beschrifte(); }
       $('#fix').hidden = false;
@@ -349,11 +351,11 @@ function versandDetail(v) {
 
 /* ---------- Einstellungen und Sicherung ---------- */
 function einstellungen() {
-  rette(); oeffneDlg('Einstellungen', `<form id="ef" onsubmit="return false">${feld('name', 'Dein Name', E.name, 'text', 'autocomplete="name"')}${feld('kuerzel', 'Kürzel', E.kuerzel, 'text', 'maxlength="10"')}${feld('email', 'E-Mail der Buchhaltung', E.email, 'email')}${feld('titel', 'Überschrift des Vermerks', E.titel)}${feld('betreffV', 'Betreff der E-Mail', E.betreffV ?? BETREFF)}<label>Text der E-Mail<textarea id="textV" rows="9">${esc(E.textV ?? TEXT)}</textarea></label><p style="color:var(--t3);margin-top:6px">Die App füllt aus: {Name}, {Kürzel}, {Summe}, {Anzahl}, {Datum}, {Liste}</p><button type="button" class="btn voll" id="vstandard">Standardtext wiederherstellen</button><div class="zwei">${'<label>Erstattung meist<select id="versatz">' + ['Im selben Monat', 'Im Folgemonat', 'Nach 2 Monaten', 'Nach 3 Monaten'].map((t, i) => `<option value="${i}" ${i === +E.versatz ? 'selected' : ''}>${t}</option>`).join('') + '</select></label>'}<label>Währung<select id="waehrung"><option ${E.waehrung === 'EUR' ? 'selected' : ''}>EUR</option><option ${E.waehrung === 'CHF' ? 'selected' : ''}>CHF</option></select></label></div></form>
+  rette(); oeffneDlg('Einstellungen', `<form id="ef" onsubmit="return false">${feld('name', 'Dein Name', E.name, 'text', 'autocomplete="name"')}${feld('kuerzel', 'Kürzel', E.kuerzel, 'text', 'maxlength="10"')}${feld('email', 'E-Mail der Buchhaltung', E.email, 'email')}${feld('titel', 'Überschrift des Vermerks', E.titel)}${iphone ? '' : feld('betreffV', 'Betreff der E-Mail', E.betreffV ?? BETREFF)}<label>Text der E-Mail<textarea id="textV" rows="9">${esc(E.textV ?? TEXT)}</textarea></label><p style="color:var(--t3);margin-top:6px">Die App füllt aus: {Name}, {Kürzel}, {Summe}, {Anzahl}, {Datum}, {Liste}</p><button type="button" class="btn voll" id="vstandard">Standardtext wiederherstellen</button><div class="zwei">${'<label>Erstattung meist<select id="versatz">' + ['Im selben Monat', 'Im Folgemonat', 'Nach 2 Monaten', 'Nach 3 Monaten'].map((t, i) => `<option value="${i}" ${i === +E.versatz ? 'selected' : ''}>${t}</option>`).join('') + '</select></label>'}<label>Währung<select id="waehrung"><option ${E.waehrung === 'EUR' ? 'selected' : ''}>EUR</option><option ${E.waehrung === 'CHF' ? 'selected' : ''}>CHF</option></select></label></div></form>
     <h2>Datensicherung</h2><p>Deine Belege liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div><p class="hinweis rot" id="vfehlt" hidden>Im Repository fehlt der Ordner „vendor“ oder ein Teil davon. Ohne ihn funktionieren Texterkennung und PDF-Import nicht.</p><p style="color:var(--t3);margin-top:22px">Spesenbuch Version ${VERSION}</p>`);
   if (!VORSCHAU) Promise.all(['tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'deu.traineddata.gz', 'pdf.min.js', 'jspdf.umd.min.js'].map(f => fetch('vendor/' + f, { method: 'HEAD' }))).then(a => { if ($('#vfehlt')) $('#vfehlt').hidden = !a.some(x => x.status === 404); }, () => { });
   delete dlg.dataset.beleg;
-  $('#vstandard').onclick = () => { delete E.betreffV; delete E.textV; $('#betreffV').value = BETREFF; $('#textV').value = TEXT; sichere('einst', E); toast('Standardtext wiederhergestellt'); };
+  $('#vstandard').onclick = () => { delete E.betreffV; delete E.textV; if (!iphone) $('#betreffV').value = BETREFF; $('#textV').value = TEXT; sichere('einst', E); toast('Standardtext wiederhergestellt'); };
   $('#ef').oninput = ev => { const k = ev.target.id; E[k] = k === 'versatz' ? +ev.target.value : ev.target.value; sichere('einst', E); };
 }
 const alsPuffer = t => { if (!/^data:image\/\w+;base64,/.test(t)) throw Error('Bild'); return Uint8Array.from(atob(t.split(',')[1]), c => c.charCodeAt(0)).buffer; };
