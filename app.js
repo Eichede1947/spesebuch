@@ -1,4 +1,5 @@
 'use strict';
+const VERSION = 5;
 const $ = s => document.querySelector(s);
 const VORSCHAU = self !== top || location.hash === '#demo';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -59,7 +60,7 @@ const nachDatum = (a, b) => (b.datum || '9999').localeCompare(a.datum || '9999')
 const passendeReise = d => d && reisen.find(r => r.von && r.von <= d && d <= (r.bis || r.von));
 
 /* ---------- Ansichten ---------- */
-let tab = 'uebersicht', filter = 'alle', monat = heuteM();
+let tab = 'uebersicht', filter = 'alle', monat = '';
 const zeile = b => {
   const f = fehlt(b), s = status(b);
   const st = s === 'offen' ? (f.length ? ['fehlt', 'Fehlt: ' + f.join(', ')] : ['offen', 'Nicht versendet']) : s === 'versendet' ? ['versendet', 'Versendet'] : ['erstattet', 'Erstattet am ' + tag(b.erstattetAm)];
@@ -73,17 +74,21 @@ const leer = (t, p, act, l) => `<div class="leer"><h3>${t}</h3><p>${p}</p>${act 
 
 const ANSICHT = {
   uebersicht() {
-    if (monat < heuteM()) monat = heuteM();
-    const offen = belege.filter(b => status(b) === 'offen'), unterwegs = belege.filter(b => status(b) === 'versendet'), warten = [...offen, ...unterwegs];
-    const bis = [monatPlus(3), monat, ...warten.map(eMonat)].sort().pop(), ms = []; for (let m = heuteM(); m <= bis && ms.length < 24; m = monatPlus(1, m)) ms.push(m);
-    const im = m => warten.filter(b => eMonat(b) === m), max = Math.max(1, ...ms.map(m => summe(im(m)))), l = im(monat).sort(nachDatum), ges = l.filter(b => status(b) === 'versendet');
-    const da = belege.filter(b => status(b) === 'erstattet' && b.erstattetAm.startsWith(heuteM())), bereit = offen.filter(b => !fehlt(b).length).length;
-    const kpi = (t, li) => `<div><dt>${t}</dt><dd>${geld(summe(li))}</dd><small>${anz(li.length)}</small></div>`;
-    return `<section class="prognose"><h2>Erstattung erwartet im ${monatName(monat)}</h2><p class="gross">${geld(summe(l))}</p><p class="teil">${l.length ? `<span><i class="k voll"></i>Versendet <b>${geld(summe(ges))}</b></span> <span><i class="k plan"></i>Noch nicht versendet <b>${geld(summe(l) - summe(ges))}</b></span>` : 'Diesem Monat ist kein Beleg zugewiesen.'}</p>
-      <div class="monate">${ms.map(m => { const x = im(m), v = summe(x.filter(b => status(b) === 'versendet')), o = summe(x) - v; return `<button data-act="monat" data-id="${m}" aria-pressed="${m === monat}" aria-label="${monatName(m)}: ${geld(v + o)}"><span class="wert">${v + o ? Math.round((v + o) / 100).toLocaleString('de-DE') : '–'}</span><span class="saeule"><i class="plan" style="height:${o / max * 100}%"></i><i class="voll" style="height:${v / max * 100}%"></i></span><span class="mon">${monatName(m, 1)}</span></button>`; }).join('')}</div></section>
-      <dl class="kpis">${kpi('Nicht versendet', offen)}${kpi('Versendet', unterwegs)}${kpi('Offen gesamt', warten)}${kpi('Erstattet im ' + monatName(heuteM()).split(' ')[0], da)}</dl>
+    const warten = belege.filter(b => status(b) !== 'erstattet'), da = belege.filter(b => status(b) === 'erstattet'), daM = b => b.erstattetAm.slice(0, 7), jetzt = heuteM();
+    const von = [jetzt, ...da.map(daM)].sort()[0], ab = von < monatPlus(-11) ? monatPlus(-11) : von, bis = [monatPlus(3), ...warten.map(eMonat)].sort().pop();
+    const ms = []; for (let m = ab; m <= bis && ms.length < 36; m = monatPlus(1, m)) ms.push(m);
+    if (monat && !ms.includes(monat)) monat = '';
+    // Ohne gewählten Monat gelten alle Zahlen für sämtliche Belege, sonst nur für diesen Monat.
+    const teil = m => { const w = warten.filter(b => !m || eMonat(b) === m); return { offen: w.filter(b => status(b) === 'offen'), versendet: w.filter(b => status(b) === 'versendet'), erstattet: da.filter(b => !m || daM(b) === m) }; };
+    const t = teil(monat), l = [...t.offen, ...t.versendet], alles = [...l, ...t.erstattet], saeulen = ms.map(m => { const x = teil(m); return [m, summe(x.erstattet), summe(x.versendet), summe(x.offen)]; }), max = Math.max(1, ...saeulen.map(x => x[1] + x[2] + x[3]));
+    const wann = monat ? 'im ' + monatName(monat) : 'gesamt', bereit = belege.filter(b => status(b) === 'offen' && !fehlt(b).length).length, liste = (monat ? alles : l).sort(nachDatum), kurz = monat ? liste : liste.slice(0, 5);
+    const kpi = (n, li, k = '') => `<div class="${k}"><dt>${n}</dt><dd>${geld(summe(li))}</dd><small>${anz(li.length)}</small></div>`;
+    return `<section class="prognose"><div class="kopfzeile"><h2>${monat ? 'Spesen ' + wann : 'Alle Spesen gesamt'}</h2>${monat ? '<button class="alle" data-act="monat" data-id="">Gesamt anzeigen</button>' : ''}</div><p class="gross">${geld(summe(alles))}</p>
+      <p class="teil"><span><i class="k ok"></i>Erstattet</span> <span><i class="k voll"></i>Versendet</span> <span><i class="k plan"></i>Nicht versendet</span></p>
+      <div class="monate">${saeulen.map(([m, e, v, o]) => `<button data-act="monat" data-id="${m === monat ? '' : m}" aria-pressed="${m === monat}" aria-label="${monatName(m)}: ${geld(e + v + o)}"><span class="wert">${e + v + o ? Math.round((e + v + o) / 100).toLocaleString('de-DE') : '–'}</span><span class="saeule"><i class="plan" style="height:${o / max * 100}%"></i><i class="voll" style="height:${v / max * 100}%"></i><i class="ok" style="height:${e / max * 100}%"></i></span><span class="mon">${monatName(m, 1)}</span></button>`).join('')}</div></section>
+      <dl class="kpis">${kpi('Erstattet ' + wann, t.erstattet, 'gruen')}${kpi('Erwartet ' + wann, l)}${kpi('Davon versendet', t.versendet)}${kpi('Davon nicht versendet', t.offen)}</dl>
       ${bereit ? `<button class="btn cta voll" data-act="senden">${anz(bereit)} versenden</button>` : ''}
-      ${belege.length ? (l.length ? `<h2>Belege für ${monatName(monat)}</h2><ul>${l.map(zeile).join('')}</ul>` : '') : leer('Noch keine Belege', 'Fotografiere deinen ersten Beleg. Betrag, Datum und Händler werden automatisch gelesen.', 'neu', 'Beleg scannen')}`;
+      ${belege.length ? (kurz.length ? `<h2>${monat ? 'Belege für ' + monatName(monat) : 'Noch nicht erstattet'}</h2><ul>${kurz.map(zeile).join('')}</ul>${kurz.length < liste.length ? '<button class="btn voll" data-tab="belege">Alle Belege anzeigen</button>' : ''}` : '') : leer('Noch keine Belege', 'Fotografiere deinen ersten Beleg. Betrag, Datum und Händler werden automatisch gelesen.', 'neu', 'Beleg scannen')}`;
   },
   belege() {
     const l = belege.filter(b => filter === 'alle' || status(b) === filter).sort(nachDatum), n = { alle: 'Alle', offen: 'Nicht versendet', versendet: 'Versendet', erstattet: 'Erstattet' };
@@ -105,7 +110,8 @@ function zeige() {
   $('#avatar').textContent = E.kuerzel.slice(0, 3); $('#avatar').hidden = !E.kuerzel;
   $('#titel').textContent = { uebersicht: 'Spesenbuch', belege: 'Belege', reisen: 'Reisen', versand: 'Versand' }[tab];
   document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  $('#main').innerHTML = ANSICHT[tab]();
+  const links = $('.monate')?.scrollLeft; $('#main').innerHTML = ANSICHT[tab]();
+  const leiste = $('.monate'); if (leiste) leiste.scrollLeft = links ?? Math.max(0, (leiste.querySelector(`[aria-label^="${monatName(heuteM())}"]`)?.offsetLeft || 0) - leiste.offsetLeft - 70);
 }
 
 /* ---------- Dialoge ---------- */
@@ -134,8 +140,9 @@ const feld = (id, l, w, typ = 'text', extra = '') => `<label>${l}<input id="${id
 /* ---------- Beleg erfassen ---------- */
 function zuschneiden(c0) {
   return new Promise(ok => {
-    let c = c0, e, zieht = -1; const start = () => e = [[.04, .03], [.96, .03], [.96, .97], [.04, .97]]; start();
-    rette(); oeffneDlg('Zuschneiden', `<p style="padding-top:8px">Zieh die Ecken auf die Ecken des Belegs.</p><div id="ecken"></div><label class="check" style="margin-top:8px"><input type="checkbox" id="look" checked><span>Scan-Look<small>Schwarzweiß mit hellem Papier, besser lesbar</small></span></label><div class="reihe"><button class="btn" id="dreh">Drehen</button><button class="btn haupt" id="ok">Übernehmen</button></div>`, 'Abbrechen');
+    let c = c0, e, zieht = -1; let erkannt; const start = () => { e = findeEcken(c); erkannt = !!e; e ??= [[.04, .03], [.96, .03], [.96, .97], [.04, .97]]; if ($('#ehinweis')) $('#ehinweis').textContent = satz(); };
+    const satz = () => erkannt ? 'Beleg erkannt. Zieh die Ecken nach, falls etwas nicht passt.' : 'Zieh die Ecken auf die Ecken des Belegs.'; start();
+    rette(); oeffneDlg('Zuschneiden', `<p style="padding-top:8px" id="ehinweis" role="status">${satz()}</p><div id="ecken"></div><label class="check" style="margin-top:8px"><input type="checkbox" id="look" checked><span>Scan-Look<small>Schwarzweiß mit hellem Papier, besser lesbar</small></span></label><div class="reihe"><button class="btn" id="dreh">Drehen</button><button class="btn haupt" id="ok">Übernehmen</button></div>`, 'Abbrechen');
     const box = $('#ecken');
     const male = () => { const p = box.querySelector('polygon'); p.setAttribute('points', e.map(q => q[0] * 100 + ',' + q[1] * 100).join(' ')); box.querySelectorAll('i').forEach((i, n) => { i.style.left = e[n][0] * 100 + '%'; i.style.top = e[n][1] * 100 + '%'; }); };
     const bau = () => { box.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polygon/></svg><i></i><i></i><i></i><i></i>'; box.prepend(c); male(); };
@@ -149,7 +156,7 @@ function zuschneiden(c0) {
     nachSchliessen = () => { if (!fertig) ok(null); };
   });
 }
-const miniatur = c => { const f = 120 / c.width, t = cv(120, Math.min(170, c.height * f)); t.getContext('2d').drawImage(c, 0, 0, 120, c.height * f); return t.toDataURL('image/jpeg', .7); };
+const miniatur = c => { const t = cv(120, 170), x = t.getContext('2d'), f = Math.min(108 / c.width, 158 / c.height); x.fillStyle = '#fff'; x.fillRect(0, 0, 120, 170); x.drawImage(c, (120 - c.width * f) / 2, 6, c.width * f, c.height * f); return t.toDataURL('image/jpeg', .7); };
 
 async function erfasse(datei) {
   try {
@@ -159,7 +166,7 @@ async function erfasse(datei) {
       const p = await pdfSeiten(datei); seiten = p.seiten; if (p.text.trim().length > 30) text = p.text;
       if (p.gekuerzt) await frage('Langes PDF', 'Nur die ersten 10 Seiten werden übernommen.', 'Verstanden');
     } else { const c = await zuschneiden(await ladeBild(datei)); if (!c) return; seiten = [c]; }
-    const b = { id: neueId(), angelegt: Date.now(), datum: '', haendler: '', betrag: null, kategorie: '', reiseId: '', grund: '', kuerzel: '', notiz: '', versandId: '', monat: vorschlag(), erstattetAm: '', thumb: miniatur(seiten[0]), seiten: await Promise.all(seiten.map(s => toBlob(s))) };
+    const b = { id: neueId(), angelegt: Date.now(), datum: '', haendler: '', betrag: null, kategorie: '', reiseId: '', grund: '', kuerzel: '', notiz: '', versandId: '', monat: vorschlag(), erstattetAm: '', thumb: miniatur(seiten[0]), seiten: await Promise.all(seiten.map(async s => (await toBlob(s)).arrayBuffer())) };
     belege.push(b); await sichere('belege', b);
     belegForm(b, 'Beleg wird gelesen …');
     let meldung;
@@ -186,14 +193,14 @@ async function belegForm(b, meldung = '') {
     ${feld('haendler', 'Händler', b.haendler, 'text', dis)}
     <div class="zwei"><label>Kategorie<select id="kategorie" ${dis}>${o(KAT.map(k => [k, k]), b.kategorie, 'Auswählen')}</select></label><label>Reise<select id="reiseId" ${dis}>${o(reisen.map(r => [r.id, r.name]), b.reiseId, 'Keine Reise')}${zu ? '' : '<option value="+">Neue Reise …</option>'}</select></label></div>
     ${s === 'erstattet' ? `<p class="hinweis">Erstattet am ${tag(b.erstattetAm)}</p>` : monatWahl('monat', [b])}${zu ? `<button class="btn voll" data-act="belegErstattet" data-id="${esc(b.id)}">${s === 'erstattet' ? 'Erstattung zurücknehmen' : 'Geld ist eingegangen'}</button>` : ''}
-    <h2>Vermerk auf dem Beleg</h2><p style="color:var(--t3)">Steht als „${esc(E.titel)}“ unter dem Belegbild.</p>
+    <h2>Vermerk auf dem Beleg</h2><p style="color:var(--t3)">Steht als „${esc(E.titel)}“ unter dem Beleg.</p>
     ${feld('grund', 'Grund', b.grund, 'text', `placeholder="${esc(reise(b)?.grund || 'z. B. Besuch Kunde Müller')}" ` + dis)}
     <div class="zwei">${feld('kuerzel', 'Kürzel', b.kuerzel, 'text', `placeholder="${esc(E.kuerzel || 'z. B. MK')}" maxlength="10" ` + dis)}${feld('notiz', 'Notiz', b.notiz, 'text', dis)}</div></form>
-    <img id="beleg" alt="Beleg mit Vermerk">${b.seiten.length > 1 ? `<p style="color:var(--t3);margin-top:6px">Seite 1 von ${b.seiten.length}. Alle Seiten werden mitgesendet.</p>` : ''}
+    <h2>Vorschau auf DIN A4</h2><p class="hinweis rot" id="bildfehler" hidden>Das Belegbild lässt sich nicht mehr öffnen. Bitte lösche den Beleg und scanne ihn neu.</p><img id="beleg" alt="Beleg mit Vermerk auf einem DIN-A4-Blatt">${b.seiten.length > 1 ? `<p style="color:var(--t3);margin-top:6px">Seite 1 von ${b.seiten.length}. Alle Seiten werden mitgesendet.</p>` : ''}
     ${zu ? '' : `<button class="btn rot voll" data-act="belegLoeschen" data-id="${esc(b.id)}">Beleg löschen</button>`}`);
   dlg.dataset.beleg = b.id;
   let t, lauf = 0;
-  const bild = async () => { const n = ++lauf, img = $('#beleg'); try { const c = await mitVermerk(b.seiten[0], vermerk(b)), u = URL.createObjectURL(await toBlob(c, .8)); if (n !== lauf || !img.isConnected) return URL.revokeObjectURL(u); bildUrls.push(u); img.src = u; } catch (e) { console.error(e); } };
+  const bild = async () => { const n = ++lauf, img = $('#beleg'); try { const c = await a4Blatt(b.seiten[0], vermerk(b)), u = URL.createObjectURL(await toBlob(c, .8)); c.width = c.height = 0; if (n !== lauf || !img.isConnected) return URL.revokeObjectURL(u); bildUrls.push(u); img.src = u; } catch (e) { console.error(e); if (n === lauf && img.isConnected) { img.hidden = true; $('#bildfehler').hidden = false; } } };
   const doppelt = () => { const d = b.betrag && b.datum && belege.find(x => x !== b && x.betrag === b.betrag && x.datum === b.datum), h = $('#doppelt'); h.hidden = !d; h.textContent = d ? `Möglicherweise doppelt: ${d.haendler || 'Ein Beleg'} hat denselben Betrag und dasselbe Datum.` : ''; };
   doppelt(); bild();
   if ($('#monat')) $('#monat').onchange = ev => { b.monat = ev.target.value; sichere('belege', b); };
@@ -236,15 +243,16 @@ function reiseDetail(r) {
 /* ---------- Versand ---------- */
 function senden(reiseId) {
   const l = belege.filter(b => status(b) === 'offen' && !fehlt(b).length && (!reiseId || b.reiseId === reiseId)).sort((a, b) => a.datum.localeCompare(b.datum));
-  rette(); oeffneDlg('Belege versenden', `<form id="sf">${l.map(b => `<label class="check"><input type="checkbox" name="b" value="${esc(b.id)}" checked><span>${esc(b.haendler || 'Beleg')}<small>${tag(b.datum)}${reise(b) ? ' · ' + esc(reise(b).name) : ''}</small></span><span class="betrag">${geld(b.betrag)}</span></label>`).join('')}
+  rette(); oeffneDlg('Belege versenden', `<form id="sf" novalidate>${l.map(b => `<label class="check"><input type="checkbox" name="b" value="${esc(b.id)}" checked><span>${esc(b.haendler || 'Beleg')}<small>${tag(b.datum)}${reise(b) ? ' · ' + esc(reise(b).name) : ''}</small></span><span class="betrag">${geld(b.betrag)}</span></label>`).join('')}
     <h2 id="sgesamt"></h2>${feld('sempf', 'E-Mail der Buchhaltung', E.email, 'email', 'required autocomplete="email"')}${monatWahl('smonat', l)}
-    <label class="check"><input type="checkbox" id="suebersicht"><span>Übersicht beilegen<small>Zusätzliche Datei mit Liste und Summe</small></span></label><button class="btn haupt voll" id="sbau">Dateien erstellen</button></form>`, 'Abbrechen');
+    <label class="check"><input type="checkbox" id="suebersicht"><span>Übersicht beilegen<small>Zusätzliche Datei mit Liste und Summe</small></span></label><p class="hinweis rot" id="sfehler" role="alert" hidden></p><button class="btn haupt voll" id="sbau">Dateien erstellen</button></form>`, 'Abbrechen');
   delete dlg.dataset.beleg;
   const wahl = () => l.filter(b => $(`#sf input[value="${b.id}"]`).checked), neu = () => { const w = wahl(); $('#sgesamt').textContent = `${anz(w.length)}, ${geld(summe(w))}`; $('#sbau').disabled = !w.length; };
   neu(); $('#sf').onchange = async ev => { neu(); if (ev.target.id === 'smonat' && ev.target.value) { await setzeMonat(wahl(), ev.target.value); toast('Monat für die gewählten Belege gesetzt'); } };
   $('#sf').onsubmit = async ev => {
-    ev.preventDefault(); const w = wahl(), empf = $('#sempf').value.trim(), k = $('#sbau');
-    k.disabled = true; k.textContent = 'Dateien werden erstellt …';
+    ev.preventDefault(); $('#sfehler').hidden = true; const w = wahl(), empf = $('#sempf').value.trim(), k = $('#sbau');
+    if (!/^\S+@\S+\.\S+$/.test(empf)) { $('#sfehler').textContent = 'Bitte gib die E-Mail-Adresse der Buchhaltung ein.'; $('#sfehler').hidden = false; return $('#sempf').focus(); }
+    k.disabled = true; k.textContent = 'Dateien werden erstellt …'; let gerade = '';
     try {
       if (!E.email) { E.email = empf; sichere('einst', E); }
       const dateien = [], namen = new Set();
@@ -252,14 +260,14 @@ function senden(reiseId) {
       if ($('#suebersicht').checked) {
         const g = new Map(); let nr = 0;
         for (const b of w) { if (!g.has(b.reiseId)) g.set(b.reiseId, { name: reise(b)?.name || 'Ohne Reise', l: [] }); g.get(b.reiseId).l.push(b); }
-        dazu(await uebersichtPdf({ titel: E.titel, kopf: [E.name && ['Name', E.name], ['Kürzel', E.kuerzel || kuerzel(w[0])], ['Datum', tag(iso())]].filter(Boolean), summe: geld(summe(w)), gruppen: [...g.values()].map(x => ({ name: x.name, summe: geld(summe(x.l)), zeilen: x.l.map(b => ({ nr: ++nr, datum: tag(b.datum), haendler: b.haendler || '-', grund: grund(b), betrag: geld(b.betrag) })) })) }), `${iso()} Übersicht`);
+        gerade = 'Übersicht'; dazu(await uebersichtPdf({ titel: E.titel, kopf: [E.name && ['Name', E.name], ['Kürzel', E.kuerzel || kuerzel(w[0])], ['Datum', tag(iso())]].filter(Boolean), summe: geld(summe(w)), gruppen: [...g.values()].map(x => ({ name: x.name, summe: geld(summe(x.l)), zeilen: x.l.map(b => ({ nr: ++nr, datum: tag(b.datum), haendler: b.haendler || '-', grund: grund(b), betrag: geld(b.betrag) })) })) }), `${iso()} Übersicht`);
       }
       for (const [i, b] of w.entries()) {
-        k.textContent = `Beleg ${i + 1} von ${w.length} …`;
+        k.textContent = `Beleg ${i + 1} von ${w.length} …`; gerade = `${b.haendler || 'Beleg'} vom ${tag(b.datum)}`;
         dazu(await belegPdf({ titel: `${b.haendler || 'Beleg'}, ${tag(b.datum)}, ${geld(b.betrag)}`, seiten: b.seiten, vermerk: vermerk(b) }), `${b.datum} ${(b.haendler || 'Beleg').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)} ${(b.betrag / 100).toFixed(2)} ${E.waehrung === 'CHF' ? 'CHF' : 'EUR'}`);
       }
       if (dlg.open && $('#sbau') === k) uebergabe(w, empf, dateien);
-    } catch (e) { console.error(e); k.disabled = false; k.textContent = 'Dateien erstellen'; toast('Die Dateien konnten nicht erstellt werden. Bitte noch einmal versuchen.', 5000); }
+    } catch (e) { console.error(e); k.disabled = false; k.textContent = 'Dateien erstellen'; if ($('#sfehler')) { $('#sfehler').textContent = `Fehler bei „${gerade}“: ${e?.message || e}. Nimm den Haken dort heraus und versuche es noch einmal.`; $('#sfehler').hidden = false; } }
   };
 }
 const JE_MAIL = 10; // Chrome auf Android teilt höchstens 10 Dateien auf einmal
@@ -274,7 +282,8 @@ function uebergabe(w, empf, dateien) {
   rette(); oeffneDlg('Mit Outlook senden', `<p style="padding-top:12px"><b>${anz(w.length)}, ${geld(summe(w))}</b><br>${stueck(n)}, ${(dateien.reduce((s, d) => s + d.size, 0) / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB</p>
     ${VORSCHAU && self !== top ? '<p class="hinweis">In der Vorschau lässt sich nichts versenden. In der installierten App öffnet sich hier Outlook.</p>' : ''}
     <p style="margin-top:10px">An <b>${esc(empf)}</b></p>
-    ${kann ? pakete.map((p, i) => `<button class="btn cta voll" data-paket="${i}">${pakete.length > 1 ? `Mail ${i + 1} von ${pakete.length}: ` : ''}${stueck(p.length)} an Outlook übergeben</button>`).join('') + `<p style="color:var(--t3);margin-top:6px">Wähle im Teilen-Menü Outlook. Jeder Beleg hängt als eigenes PDF an der Mail. Die Empfängeradresse ist schon kopiert, füge sie bei „An“ ein.${pakete.length > 1 ? ' Mehr als 10 Dateien passen nicht in eine Übergabe, deshalb sind es mehrere Mails.' : ''}</p>` : ''}
+    ${kann ? pakete.map((p, i) => `<button class="btn cta voll" data-paket="${i}">${pakete.length > 1 ? `Mail ${i + 1} von ${pakete.length}: ` : ''}${stueck(p.length)} an Outlook übergeben</button>`).join('') + `<p style="color:var(--t3);margin-top:6px">Wähle im Teilen-Menü Outlook. Fehlt es dort, tippe am Ende der App-Reihe auf „Mehr“. Jeder Beleg hängt als eigenes PDF an der Mail. Adresse, Betreff und Text kannst du hier kopieren und in Outlook einfügen.${pakete.length > 1 ? ' Mehr als 10 Dateien passen nicht in eine Übergabe, deshalb sind es mehrere Mails.' : ''}</p>` : ''}
+    <div class="reihe" style="flex-wrap:nowrap"><button class="btn" data-kopie="an">Adresse</button><button class="btn" data-kopie="betreff">Betreff</button><button class="btn" data-kopie="text">Text</button></div>
     <h2>${kann ? 'Andere Möglichkeit' : 'Dateien'}</h2><p style="color:var(--t3);margin-bottom:8px">Tippe auf jede Datei, um sie zu speichern. Outlook öffnet dann eine Mail mit Empfänger, Betreff und Text, dort hängst du die Dateien an.</p>
     <ul>${dateien.map((d, i) => `<li><a class="zeile" style="color:inherit;text-decoration:none" href="${dateiUrls[i]}" download="${esc(d.name)}"><span>${esc(d.name)}</span><span class="betrag"><small>Speichern</small></span></a></li>`).join('')}</ul>
     <a class="btn voll" style="text-decoration:none" id="outlook" href="ms-outlook://compose?${esc(felder('to='))}">Outlook öffnen</a>
@@ -282,10 +291,12 @@ function uebergabe(w, empf, dateien) {
     <h2>${pakete.length > 1 && kann ? 'Alle Mails abgeschickt?' : 'E-Mail abgeschickt?'}</h2><p style="color:var(--t3)">Erst dann zählen die Belege als versendet.</p><button class="btn voll" id="fix">Als versendet markieren</button>`, 'Abbrechen');
   // Meldet sich Outlook nicht, bleibt die Seite sichtbar.
   $('#outlook').onclick = () => { let weg = false; const f = () => weg = true; document.addEventListener('visibilitychange', f, { once: true }); window.addEventListener('blur', f, { once: true }); setTimeout(() => { if (!weg) toast('Outlook hat sich nicht geöffnet. Ist die App installiert?', 5000); }, 2500); };
-  const weg = new Set();
+  const iphone = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1), weg = new Set();
+  dlg.querySelectorAll('[data-kopie]').forEach(k => k.onclick = () => navigator.clipboard.writeText({ an: empf, betreff, text }[k.dataset.kopie]).then(() => toast('Kopiert'), () => toast('Kopieren nicht möglich')));
   dlg.querySelectorAll('[data-paket]').forEach(k => k.onclick = () => {
-    const i = +k.dataset.paket; navigator.clipboard?.writeText(empf).catch(() => { });
-    navigator.share({ files: pakete[i], title: betreff + (pakete.length > 1 ? ` (${i + 1}/${pakete.length})` : ''), text }).then(() => { weg.add(i); k.classList.remove('cta'); if (weg.size === pakete.length) $('#fix')?.classList.add('haupt'); }, e => { if (e.name !== 'AbortError') toast('Teilen nicht möglich. Bitte die Dateien einzeln speichern und anhängen.', 5000); });
+    const i = +k.dataset.paket, titel = betreff + (pakete.length > 1 ? ` (${i + 1}/${pakete.length})` : '');
+    // Auf dem iPhone nur die Dateien übergeben, damit zusätzlicher Text die Anhänge nicht verdrängt.
+    navigator.share(iphone ? { files: pakete[i] } : { files: pakete[i], title: titel, text }).then(() => { weg.add(i); k.classList.remove('cta'); if (weg.size === pakete.length) $('#fix')?.classList.add('haupt'); }, e => { if (e.name !== 'AbortError') toast(`Teilen nicht möglich (${e.name}). Bitte die Dateien einzeln speichern und anhängen.`, 6000); });
   });
   $('#fix').onclick = async () => {
     const v = { id: neueId(), datum: iso(), empfaenger: empf };
@@ -308,12 +319,12 @@ function versandDetail(v) {
 /* ---------- Einstellungen und Sicherung ---------- */
 function einstellungen() {
   rette(); oeffneDlg('Einstellungen', `<form id="ef" onsubmit="return false">${feld('name', 'Dein Name', E.name, 'text', 'autocomplete="name"')}${feld('kuerzel', 'Kürzel', E.kuerzel, 'text', 'maxlength="10"')}${feld('email', 'E-Mail der Buchhaltung', E.email, 'email')}${feld('titel', 'Überschrift des Vermerks', E.titel)}<div class="zwei">${'<label>Erstattung meist<select id="versatz">' + ['Im selben Monat', 'Im Folgemonat', 'Nach 2 Monaten', 'Nach 3 Monaten'].map((t, i) => `<option value="${i}" ${i === +E.versatz ? 'selected' : ''}>${t}</option>`).join('') + '</select></label>'}<label>Währung<select id="waehrung"><option ${E.waehrung === 'EUR' ? 'selected' : ''}>EUR</option><option ${E.waehrung === 'CHF' ? 'selected' : ''}>CHF</option></select></label></div></form>
-    <h2>Datensicherung</h2><p>Deine Belege liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div>`);
+    <h2>Datensicherung</h2><p>Deine Belege liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div><p class="hinweis rot" id="vfehlt" hidden>Im Repository fehlt der Ordner „vendor“ oder ein Teil davon. Ohne ihn funktionieren Texterkennung und PDF-Import nicht.</p><p style="color:var(--t3);margin-top:22px">Spesenbuch Version ${VERSION}</p>`);
+  if (!VORSCHAU) Promise.all(['tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'deu.traineddata.gz', 'pdf.min.js', 'jspdf.umd.min.js'].map(f => fetch('vendor/' + f, { method: 'HEAD' }))).then(a => { if ($('#vfehlt')) $('#vfehlt').hidden = !a.some(x => x.status === 404); }, () => { });
   delete dlg.dataset.beleg;
   $('#ef').oninput = ev => { const k = ev.target.id; E[k] = k === 'versatz' ? +ev.target.value : ev.target.value; sichere('einst', E); };
 }
-const alsText = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(b); });
-const alsBlob = s => { const [k, d] = s.split(','), r = atob(d); return new Blob([Uint8Array.from(r, c => c.charCodeAt(0))], { type: k.match(/^data:(image\/\w+)/)[1] }); };
+const alsPuffer = t => { if (!/^data:image\/\w+;base64,/.test(t)) throw Error('Bild'); return Uint8Array.from(atob(t.split(',')[1]), c => c.charCodeAt(0)).buffer; };
 async function exportiere() {
   toast('Sicherung wird erstellt …', 9000);
   const teile = ['{"app":"spesenbuch","version":1,"einst":' + JSON.stringify(E) + ',"reisen":' + JSON.stringify(reisen) + ',"versand":' + JSON.stringify(versand) + ',"belege":['];
@@ -327,7 +338,7 @@ async function importiere(f) {
   try {
     const d = JSON.parse(await f.text()); if (d.app !== 'spesenbuch' || ![d.belege, d.reisen, d.versand].every(Array.isArray)) throw Error('Format');
     if (![...d.belege, ...d.reisen, ...d.versand].every(x => /^[\w-]{1,40}$/.test(x.id))) throw Error('Kennung');
-    const bs = d.belege.map(b => ({ ...b, seiten: b.seiten.map(alsBlob) }));
+    const bs = d.belege.map(b => ({ ...b, seiten: b.seiten.map(alsPuffer) }));
     if (!await frage('Sicherung einspielen?', `${anz(bs.length)} aus der Datei ersetzen alle ${belege.length} Belege auf diesem Gerät.`, 'Ersetzen', true)) return;
     await tx(['belege', 'reisen', 'versand', 'einst'], s => { for (const [n, l] of [['belege', bs], ['reisen', d.reisen], ['versand', d.versand], ['einst', [{ ...E, ...d.einst, id: 'e' }]]]) { s(n).clear(); l.forEach(o => s(n).put(o)); } });
     belege = bs; reisen = d.reisen; versand = d.versand; E = { ...E, ...d.einst, id: 'e' }; migriere();
@@ -370,22 +381,27 @@ for (const id of ['kamera', 'datei', 'import']) $('#' + id).onchange = e => { co
 async function beispiele() {
   E = { ...E, name: 'Mara Krüger', kuerzel: 'MK', email: 'buchhaltung@example.com' };
   reisen = [{ id: 'r1', name: 'Hamburg, Kunde Müller', von: plus(-9), bis: plus(-7), grund: 'Besuch Kunde Müller' }, { id: 'r2', name: 'München, Messe', von: plus(-40), bis: plus(-37), grund: 'Messebesuch' }];
-  versand = [{ id: 'v1', datum: plus(-34), empfaenger: E.email }, { id: 'v2', datum: plus(-28), empfaenger: E.email }, { id: 'v3', datum: plus(-60), empfaenger: E.email }];
-  const roh = [['Hotel Hafenblick', 23800, -7, 'Hotel', 'r1', ''], ['Taxi Nord', 2460, -9, 'Bahn, Flug, Taxi', 'r1', ''], ['Restaurant Elbufer', 8740, -8, 'Essen, Bewirtung', 'r1', ''], ['Parkhaus City', 1800, -2, 'Tanken, Parken', '', ''], ['Bahnfahrt München', 13990, -40, 'Bahn, Flug, Taxi', 'r2', 'v1'], ['Hotel Isartor', 41700, -37, 'Hotel', 'r2', 'v2'], ['Bürobedarf Lang', 3215, -62, 'Material', '', 'v3']];
+  versand = [{ id: 'v1', datum: plus(-34), empfaenger: E.email }, { id: 'v2', datum: plus(-28), empfaenger: E.email }, { id: 'v3', datum: plus(-60), empfaenger: E.email }, { id: 'v4', datum: plus(-70), empfaenger: E.email }];
+  const roh = [['Hotel Hafenblick', 23800, -7, 'Hotel', 'r1', ''], ['Taxi Nord', 2460, -9, 'Bahn, Flug, Taxi', 'r1', ''], ['Restaurant Elbufer', 8740, -8, 'Essen, Bewirtung', 'r1', ''], ['Parkhaus City', 1800, -2, 'Tanken, Parken', '', ''], ['Bahnfahrt München', 13990, -40, 'Bahn, Flug, Taxi', 'r2', 'v1'], ['Hotel Isartor', 41700, -37, 'Hotel', 'r2', 'v2'], ['Bürobedarf Lang', 3215, -62, 'Material', '', 'v3'], ['Bahnfahrt Ulm', 6480, -75, 'Bahn, Flug, Taxi', '', 'v4']];
   belege = [];
   for (const [i, [haendler, betrag, d, kategorie, reiseId, versandId]] of roh.entries()) {
     const c = cv(620, 860), x = c.getContext('2d'), datum = plus(d); x.fillStyle = '#fff'; x.fillRect(0, 0, 620, 860); x.fillStyle = '#222'; x.textAlign = 'center';
     x.font = '500 42px Ubuntu,sans-serif'; x.fillText(haendler, 310, 90); x.font = '28px Roboto Mono,monospace'; x.fillText('Datum ' + tag(datum), 310, 160); x.fillText('- - - - - - - - - - - - - - - -', 310, 220);
     x.textAlign = 'left'; x.fillText(kategorie, 50, 300); x.fillText('Netto', 50, 420); x.fillText('MwSt 19 %', 50, 470); x.textAlign = 'right'; const n = Math.round(betrag / 1.19); x.fillText(geld(betrag), 570, 300); x.fillText(geld(n), 570, 420); x.fillText(geld(betrag - n), 570, 470);
     x.font = '500 44px Roboto Mono,monospace'; x.fillText(geld(betrag), 570, 580); x.textAlign = 'left'; x.fillText('SUMME', 50, 580); x.font = '26px Roboto Mono,monospace'; x.fillText('Vielen Dank!', 50, 720);
-    belege.push({ id: 'b' + i, angelegt: i, haendler, betrag, datum, kategorie, reiseId, versandId, monat: monatPlus([1, 1, 2, 2, 0, 0, 0][i]), erstattetAm: versandId === 'v3' ? iso() : '', grund: versandId && !reiseId ? 'Material für Workshop' : '', kuerzel: '', notiz: '', thumb: miniatur(c), seiten: [await toBlob(c)] });
+    belege.push({ id: 'b' + i, angelegt: i, haendler, betrag, datum, kategorie, reiseId, versandId, monat: monatPlus([1, 1, 2, 2, 0, 0, 0, 0][i]), erstattetAm: versandId === 'v3' ? iso() : versandId === 'v4' ? monatPlus(-1) + '-12' : '', grund: versandId && !reiseId ? 'Material für Workshop' : '', kuerzel: '', notiz: '', thumb: miniatur(c), seiten: [await (await toBlob(c)).arrayBuffer()] });
   }
 }
 (async () => {
   try {
     DB = await oeffne(); [belege, reisen, versand] = await Promise.all(['belege', 'reisen', 'versand'].map(alle)); Object.assign(E, (await alle('einst'))[0]); migriere();
+    // Fotos aus älteren Versionen (Blob) in das haltbare Format umwandeln
+    for (const b of belege) if (b.seiten.some(s => s instanceof Blob)) try { b.seiten = await Promise.all(b.seiten.map(async s => s instanceof Blob ? s.arrayBuffer() : s)); await sichere('belege', b); } catch (e) { console.warn('Bild nicht lesbar', b.id, e); }
   } catch (e) { console.error(e); if (!VORSCHAU) toast('Kein Speicherzugriff. Bitte nicht im privaten Modus öffnen.', 15000); }
   if (VORSCHAU) { $('#demo').hidden = false; if (!belege.length) { await document.fonts.load('500 40px Ubuntu').catch(() => { }); await beispiele(); await tx(['belege', 'reisen', 'versand', 'einst'], s => { belege.forEach(o => s('belege').put(o)); reisen.forEach(o => s('reisen').put(o)); versand.forEach(o => s('versand').put(o)); s('einst').put(E); }).catch(console.error); } }
-  else { navigator.storage?.persist?.().catch(() => { }); navigator.serviceWorker?.register('sw.js').catch(console.error); }
+  else { navigator.storage?.persist?.().catch(() => { }); if (navigator.serviceWorker) {
+    const hatte = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js').catch(console.error);
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hatte && !dlg.open && !frageD.open) location.reload(); });
+  } }
   zeige();
 })();

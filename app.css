@@ -22,7 +22,7 @@ main{max-width:716px;margin:auto;padding:0 16px}
 .teil{font-size:14px;color:var(--t2);line-height:1.7}.teil b{font:500 14px var(--mono);color:var(--t0);white-space:nowrap;margin-right:10px}
 .teil span{display:inline-block;white-space:nowrap}.k{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px}
 .voll.k,i.voll{background:var(--navy-bg)}.plan{background:repeating-linear-gradient(135deg,var(--blue-fill2) 0 3px,var(--blue-tint) 3px 7px)}
-.monate{display:flex;overflow-x:auto;margin-top:14px}
+.k.ok,i.ok{background:var(--ok-bg)}.kopfzeile{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;margin-top:-10px}.alle{border:1px solid var(--blue-line);background:var(--blue-tint);color:var(--navy-fg);font-weight:500;font-size:14px;min-height:40px;padding:0 14px;border-radius:999px;flex:none}.teil span{margin-right:10px}.gruen dd{color:var(--ok-fg)}.monate{display:flex;overflow-x:auto;margin-top:14px}
 .monate button{flex:1 0 64px;border:0;background:none;padding:8px 6px 0;display:grid;gap:6px;justify-items:center;border-bottom:3px solid transparent}
 .monate button[aria-pressed=true]{background:var(--blue-tint);border-bottom-color:var(--navy-fg)}
 .wert{font:500 13px var(--mono);color:var(--t1)}.saeule{height:104px;width:100%;max-width:54px;display:flex;flex-direction:column;justify-content:flex-end;border-bottom:1px solid var(--line5)}.saeule i{display:block}
@@ -57,7 +57,7 @@ dialog{border:0;padding:0;background:var(--surface);color:var(--t0)}
 #dlg .kopf{position:sticky;top:0;z-index:3;background:var(--topbar);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(6px + env(safe-area-inset-top)) max(16px,calc(50vw - 342px)) 6px}
 #dlg .kopf h2{margin:0;color:#fff;font-size:18px}.kopf .btn{background:none;border-color:#ffffff73;color:#fff;min-height:44px}#dlg .inhalt{max-width:716px;margin:auto;padding:4px 16px calc(40px + env(safe-area-inset-bottom))}
 .klein{padding:20px;width:min(420px,calc(100% - 32px));border:1px solid var(--line5);box-shadow:0 20px 52px #1b3e784d}.klein h2{margin:0 0 6px}::backdrop{background:#10161a8c}
-#beleg{display:block;width:100%;max-height:62vh;object-fit:contain;background:var(--fill);margin-top:16px}
+#beleg{display:block;width:100%;aspect-ratio:210/297;background:#fff;border:1px solid var(--line5);margin-top:8px}
 #ecken{position:relative;touch-action:none;margin:14px auto 0;width:fit-content}#ecken canvas{display:block;max-width:100%;max-height:58vh;user-select:none}
 #ecken svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;stroke:none}#ecken polygon{fill:#f7a71726;stroke:#f7a717;stroke-width:2.5;vector-effect:non-scaling-stroke}
 #ecken i{position:absolute;width:48px;height:48px;margin:-24px;touch-action:none;cursor:grab}#ecken i::after{content:"";position:absolute;inset:11px 12px;clip-path:var(--hexagon);background:var(--accent)}
