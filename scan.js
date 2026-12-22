@@ -9,7 +9,7 @@ const skript = p => skripte[p] ??= new Promise((ok, no) => {
 });
 
 // Bilder liegen als ArrayBuffer im Speicher. Safari verliert Blobs aus der Datenbank mitunter nach einem Neustart.
-const alsBild = x => x instanceof Blob ? x : new Blob([x], { type: 'image/jpeg' });
+const alsBild = x => x instanceof Blob ? x : new Blob([x], { type: new Uint8Array(x)[0] === 137 ? 'image/png' : 'image/jpeg' });
 const bildAus = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(Error('Bild nicht lesbar')); i.src = src; });
 const alsText = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(alsBild(b)); });
 async function ladeBild(quelle, max = 2200) {
@@ -210,17 +210,16 @@ async function uebersichtPdf({ titel, kopf, gruppen, summe }) {
   return d.output('blob');
 }
 
-// Genau ein Beleg je Datei, jede Seite DIN A4. Das PDF entsteht ohne Zusatzbibliothek, damit der Versand nie an einer fehlenden Datei scheitert.
-async function belegPdf({ titel, seiten, vermerk }) {
+// Baut ein PDF aus JPEG-Seiten in DIN A4, ohne Zusatzbibliothek, damit der Versand nie an einer fehlenden Datei scheitert.
+async function pdfAusJpg(titel, jpgs, [w, h]) {
   const enc = new TextEncoder(), teile = [], pos = [0]; let laenge = 0;
   const dazu = t => { const b = typeof t === 'string' ? enc.encode(t) : t; teile.push(b); laenge += b.length; };
   const obj = (n, kopf, strom) => { pos[n] = laenge; dazu(`${n} 0 obj\n${kopf}\n`); if (strom) { dazu('stream\n'); dazu(strom); dazu('\nendstream\n'); } dazu('endobj\n'); };
-  const hex = '<FEFF' + [...titel].flatMap(c => c.split('')).map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>', S = i => 4 + i * 3;
+  const hexa = '<FEFF' + titel.split('').map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>', S = i => 4 + i * 3;
   dazu('%PDF-1.4\n'); dazu(new Uint8Array([37, 226, 227, 207, 211, 10]));
-  obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(2, `<</Type/Pages/Count ${seiten.length}/Kids[${seiten.map((_, i) => S(i) + ' 0 R').join(' ')}]>>`); obj(3, `<</Title ${hex}/Producer(Spesenbuch)>>`);
-  for (let i = 0; i < seiten.length; i++) {
-    const c = await a4Blatt(seiten[i], i ? null : vermerk), w = c.width, h = c.height, jpg = new Uint8Array(await (await toBlob(c, .82)).arrayBuffer()), n = S(i), inhalt = enc.encode('q 595.28 0 0 841.89 0 0 cm /B Do Q');
-    c.width = c.height = 0;
+  obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(2, `<</Type/Pages/Count ${jpgs.length}/Kids[${jpgs.map((_, i) => S(i) + ' 0 R').join(' ')}]>>`); obj(3, `<</Title ${hexa}/Producer(Cockpit)>>`);
+  for (let i = 0; i < jpgs.length; i++) {
+    const jpg = new Uint8Array(await jpgs[i].arrayBuffer()), n = S(i), inhalt = enc.encode('q 595.28 0 0 841.89 0 0 cm /B Do Q');
     obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</B ${n + 1} 0 R>>>>/Contents ${n + 2} 0 R>>`);
     obj(n + 1, `<</Type/XObject/Subtype/Image/Width ${w}/Height ${h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>`, jpg);
     obj(n + 2, `<</Length ${inhalt.length}>>`, inhalt);
@@ -228,4 +227,11 @@ async function belegPdf({ titel, seiten, vermerk }) {
   const x = laenge;
   dazu(`xref\n0 ${pos.length}\n0000000000 65535 f \n${pos.slice(1).map(p => String(p).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size ${pos.length}/Root 1 0 R/Info 3 0 R>>\nstartxref\n${x}\n%%EOF\n`);
   return new Blob(teile, { type: 'application/pdf' });
+}
+
+// Genau ein Beleg je Datei, jede Seite DIN A4.
+async function belegPdf({ titel, seiten, vermerk }) {
+  const jpgs = [];
+  for (let i = 0; i < seiten.length; i++) { const c = await a4Blatt(seiten[i], i ? null : vermerk); jpgs.push(await toBlob(c, .82)); c.width = c.height = 0; }
+  return pdfAusJpg(titel, jpgs, A4);
 }

@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 8;
+const VERSION = 9;
 const $ = s => document.querySelector(s);
 const VORSCHAU = self !== top || location.hash === '#demo';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -14,10 +14,11 @@ const KAT = ['Hotel', 'Bahn, Flug, Taxi', 'Tanken, Parken', 'Essen, Bewirtung', 
 
 /* ---------- Speicher: IndexedDB auf dem Gerät ---------- */
 let DB, belege = [], reisen = [], versand = [], E = { id: 'e', name: '', kuerzel: '', email: '', versatz: 1, waehrung: 'EUR', titel: 'Spesenabrechnung' };
+const STORES = ['belege', 'reisen', 'versand', 'einst', 'zeiten', 'berichte'];
 const oeffne = () => new Promise((ok, no) => {
-  const r = indexedDB.open(VORSCHAU ? 'spesen-vorschau' : 'spesen', 1);
-  r.onupgradeneeded = () => ['belege', 'reisen', 'versand', 'einst'].forEach(n => r.result.createObjectStore(n, { keyPath: 'id' }));
-  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  const r = indexedDB.open(VORSCHAU ? 'spesen-vorschau' : 'spesen', 2);
+  r.onupgradeneeded = () => STORES.forEach(n => r.result.objectStoreNames.contains(n) || r.result.createObjectStore(n, { keyPath: 'id' }));
+  r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error);
 });
 const tx = (namen, f) => new Promise((ok, no) => {
   if (!DB) return ok();
@@ -45,6 +46,7 @@ const monatWahl = (id, l, extra = '') => {
 const setzeMonat = (l, m) => { l.forEach(b => b.monat = m); return tx(['belege'], s => l.forEach(b => s('belege').put(b))).catch(fehlerSpeichern); };
 // Übernimmt Daten aus der ersten Version (Datum und Erstattung standen dort am Versand).
 function migriere() {
+  for (const r of reisen) { r.kunde ??= r.name; r.ort ??= ''; r.vorVon ||= r.von || ''; r.vorBis ||= r.bis || ''; }
   for (const b of belege) {
     const v = vers(b);
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.monat || '')) b.monat = v?.erwartet?.slice(0, 7) || vorschlag();
@@ -60,7 +62,7 @@ const nachDatum = (a, b) => (b.datum || '9999').localeCompare(a.datum || '9999')
 const passendeReise = d => d && reisen.find(r => r.von && r.von <= d && d <= (r.bis || r.von));
 
 /* ---------- Ansichten ---------- */
-let tab = 'uebersicht', filter = 'alle', monat = '';
+let tab = 'start', filter = 'alle', monat = '';
 const zeile = b => {
   const f = fehlt(b), s = status(b);
   const st = s === 'offen' ? (f.length ? ['fehlt', 'Fehlt: ' + f.join(', ')] : ['offen', 'Nicht versendet']) : s === 'versendet' ? ['versendet', 'Versendet'] : ['erstattet', 'Erstattet am ' + tag(b.erstattetAm)];
@@ -73,6 +75,7 @@ const vZeile = v => {
 const leer = (t, p, act, l) => `<div class="leer"><h3>${t}</h3><p>${p}</p>${act ? `<button class="btn haupt" data-act="${act}">${l}</button>` : ''}</div>`;
 
 const ANSICHT = {
+  ...C_ANSICHT,
   uebersicht() {
     const warten = belege.filter(b => status(b) !== 'erstattet'), da = belege.filter(b => status(b) === 'erstattet'), daM = b => b.erstattetAm.slice(0, 7), jetzt = heuteM();
     const von = [jetzt, ...da.map(daM)].sort()[0], ab = von < monatPlus(-11) ? monatPlus(-11) : von, bis = [monatPlus(3), ...warten.map(eMonat)].sort().pop();
@@ -95,11 +98,6 @@ const ANSICHT = {
     return `<div class="filter">${Object.keys(n).map(k => `<button data-act="filter" data-id="${k}" aria-pressed="${k === filter}">${n[k]}</button>`).join('')}</div>
       ${l.length ? `<p style="color:var(--t3);padding:6px 0">${anz(l.length)}, zusammen ${geld(summe(l))}</p><ul>${l.map(zeile).join('')}</ul>` : leer('Keine Belege', 'Hier erscheinen Belege, sobald du sie gescannt hast.', 'neu', 'Beleg scannen')}`;
   },
-  reisen() {
-    const l = [...reisen].sort((a, b) => (b.von || '').localeCompare(a.von || ''));
-    return `${l.length ? `<ul style="padding-top:8px">${l.map(r => { const bs = belege.filter(b => b.reiseId === r.id), o = bs.filter(b => status(b) === 'offen').length; return `<li><button class="zeile" data-act="reiseDetail" data-id="${esc(r.id)}"><span><b>${esc(r.name)}</b><small>${r.von ? tag(r.von) + (r.bis && r.bis !== r.von ? ' bis ' + tag(r.bis) : '') : 'Ohne Zeitraum'}</small><small>${esc(r.grund)}</small></span><span class="betrag">${geld(summe(bs))}<small style="display:block">${anz(bs.length)}${o ? `, ${o} offen` : ''}</small></span></button></li>`; }).join('')}</ul>` : leer('Noch keine Reisen', 'Lege eine Reise mit Zeitraum und Grund an. Neue Belege werden dann über das Datum zugeordnet.')}
-      <button class="btn haupt voll" data-act="reiseForm">Reise anlegen</button>`;
-  },
   versand() {
     const n = belege.filter(b => status(b) === 'offen' && !fehlt(b).length), l = [...versand].sort((a, b) => b.datum.localeCompare(a.datum));
     return `<div class="hinweis" style="margin-top:18px"><h3>${n.length ? anz(n.length) + ' bereit, ' + geld(summe(n)) : 'Nichts zu versenden'}</h3>${n.length ? '<button class="btn haupt voll" data-act="senden">Belege versenden</button>' : '<p>Belege mit Betrag, Datum, Grund und Kürzel kannst du hier versenden.</p>'}</div>
@@ -108,20 +106,23 @@ const ANSICHT = {
 };
 function zeige() {
   $('#avatar').textContent = E.kuerzel.slice(0, 3); $('#avatar').hidden = !E.kuerzel;
-  $('#titel').textContent = { uebersicht: 'Spesenbuch', belege: 'Belege', reisen: 'Reisen', versand: 'Versand' }[tab];
-  document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  const links = $('.monate')?.scrollLeft; $('#main').innerHTML = ANSICHT[tab]();
+  const spesen = ['uebersicht', 'belege', 'versand'].includes(tab);
+  $('#titel').textContent = { start: 'Cockpit', reisen: 'Reisen', zeiten: 'Zeiterfassung' }[tab] || 'Spesen';
+  document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === tab || (spesen && b.dataset.tab === 'uebersicht') ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  const links = $('.monate')?.scrollLeft; $('#main').innerHTML = (spesen ? `<div class="sub">${[['uebersicht', 'Übersicht'], ['belege', 'Belege'], ['versand', 'Versand']].map(([k, t]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="true"' : ''}>${t}</button>`).join('')}</div>` : '') + ANSICHT[tab]();
   const leiste = $('.monate'); if (leiste) leiste.scrollLeft = links ?? Math.max(0, (leiste.querySelector(`[aria-label^="${monatName(heuteM())}"]`)?.offsetLeft || 0) - leiste.offsetLeft - 70);
 }
 
 /* ---------- Dialoge ---------- */
 const dlg = $('#dlg'), frageD = $('#frage');
-let bildUrls = [], nachSchliessen;
-function oeffneDlg(titel, inhalt, knopf = 'Fertig') {
+let bildUrls = [], nachSchliessen, zurueck;
+function oeffneDlg(titel, inhalt, knopf = 'Fertig', wohin = null) {
+  zurueck = wohin; delete dlg.dataset.reise; delete dlg.dataset.bericht;
   bildUrls.forEach(u => URL.revokeObjectURL(u)); bildUrls = []; nachSchliessen = null;
   dlg.innerHTML = `<div class="kopf"><h2>${esc(titel)}</h2><button class="btn" data-act="zu">${knopf}</button></div><div class="inhalt">${inhalt}</div>`;
   if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
 }
+dlg.addEventListener('cancel', e => { if (zurueck) { e.preventDefault(); zurueck(); } });
 dlg.addEventListener('close', () => { nachSchliessen?.(); nachSchliessen = null; zeige(); });
 let toastT; function toast(t, ms = 3000) { $('#toast').textContent = t; (frageD.open ? frageD : dlg.open ? dlg : document.body).append($('#toast')); $('#toast').classList.add('an'); clearTimeout(toastT); toastT = setTimeout(() => $('#toast').classList.remove('an'), ms); }
 // Das Toast-Element vor dem Neuzeichnen eines Dialogs retten.
@@ -216,30 +217,6 @@ async function belegForm(b, meldung = '') {
   $('#kuerzel').onchange = () => { if (!E.kuerzel && b.kuerzel) { E.kuerzel = b.kuerzel.trim(); sichere('einst', E); toast('Kürzel als Standard gemerkt'); } };
 }
 
-/* ---------- Reisen ---------- */
-function reiseForm(r, danach, datum = '') {
-  rette(); oeffneDlg(r ? 'Reise bearbeiten' : 'Neue Reise', `<form id="rf">${feld('rname', 'Name', r?.name, 'text', 'required placeholder="z. B. Hamburg, Kunde Müller"')}<div class="zwei">${feld('rvon', 'Von', r?.von ?? datum, 'date')}${feld('rbis', 'Bis', r?.bis ?? datum, 'date')}</div>${feld('rgrund', 'Grund der Reise', r?.grund, 'text', 'placeholder="z. B. Besuch Kunde Müller"')}<p style="color:var(--t3);margin-top:6px">Der Grund gilt für alle Belege der Reise, die keinen eigenen haben.</p><button class="btn haupt voll">Speichern</button></form>`, 'Abbrechen');
-  delete dlg.dataset.beleg; nachSchliessen = () => danach && setTimeout(danach);
-  $('#rf').onsubmit = async ev => {
-    ev.preventDefault(); let von = $('#rvon').value, bis = $('#rbis').value;
-    if (von && bis && bis < von) return toast('Das Ende liegt vor dem Beginn.');
-    const n = Object.assign(r || { id: neueId() }, { name: $('#rname').value.trim(), von: von || bis, bis: bis || von, grund: $('#rgrund').value.trim() });
-    if (!n.name) return toast('Bitte einen Namen eingeben.');
-    if (!r) reisen.push(n); await sichere('reisen', n);
-    nachSchliessen = null; danach ? danach(n) : reiseDetail(n);
-  };
-}
-function reiseDetail(r) {
-  const l = belege.filter(b => b.reiseId === r.id).sort(nachDatum), bereit = l.filter(b => status(b) === 'offen' && !fehlt(b).length);
-  const frei = belege.filter(b => !b.reiseId && status(b) === 'offen' && b.datum && r.von && b.datum >= r.von && b.datum <= r.bis);
-  rette(); oeffneDlg(r.name, `<p style="padding-top:10px">${r.von ? tag(r.von) + ' bis ' + tag(r.bis) : 'Ohne Zeitraum'}${r.grund ? '<br>' + esc(r.grund) : ''}</p><h2>${anz(l.length)}, ${geld(summe(l))}</h2>${l.some(b => status(b) !== 'erstattet') ? monatWahl('rmonat', l.filter(b => status(b) !== 'erstattet')) + '<p style="color:var(--t3);margin:6px 0">Gilt für alle Belege der Reise, die noch nicht erstattet sind.</p>' : ''}<ul>${l.map(zeile).join('')}</ul>
-    ${frei.length ? `<button class="btn voll" data-act="zuordnen" data-id="${esc(r.id)}">${anz(frei.length)} aus dem Zeitraum zuordnen</button>` : ''}
-    ${bereit.length ? `<button class="btn haupt voll" data-act="senden" data-id="${esc(r.id)}">${anz(bereit.length)} versenden</button>` : ''}
-    <div class="reihe"><button class="btn" data-act="reiseForm" data-id="${esc(r.id)}">Bearbeiten</button><button class="btn rot" data-act="reiseLoeschen" data-id="${esc(r.id)}">Löschen</button></div>`);
-  delete dlg.dataset.beleg;
-  if ($('#rmonat')) $('#rmonat').onchange = async ev => { if (!ev.target.value) return; await setzeMonat(l.filter(b => status(b) !== 'erstattet'), ev.target.value); reiseDetail(r); toast('Erstattungsmonat geändert'); };
-}
-
 /* ---------- Versand ---------- */
 // Vorlagen für die Mail. Platzhalter in geschweiften Klammern füllt die App aus.
 const BETREFF = 'Spesenabrechnung {Name}, {Summe}';
@@ -248,6 +225,7 @@ const fuelle = (vorlage, w) => {
   const werte = { name: E.name || E.kuerzel, 'kürzel': E.kuerzel || (w[0] ? kuerzel(w[0]) : ''), summe: geld(summe(w)), anzahl: anz(w.length), datum: tag(iso()), liste: w.map(b => `- ${tag(b.datum)}, ${b.haendler || 'Beleg'}, ${grund(b)}: ${geld(b.betrag)}`).join('\n') };
   return vorlage.replace(/\{([^{}]+)\}/g, (g, k) => werte[k.trim().toLowerCase()] ?? g).replace(/[ \t]+,/g, ',').trim();
 };
+const sauber = (n, ersatz) => (n || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 60) || ersatz;
 const JE_MAIL = 10; // Chrome auf Android teilt höchstens 10 Dateien auf einmal, das iPhone kennt diese Grenze nicht.
 
 const iphone = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -287,7 +265,7 @@ function senden(reiseId) {
         if (!fertigePdf.has(b.id)) fertigePdf.set(b.id, await belegPdf({ titel: b.haendler || 'Beleg', seiten: b.seiten, vermerk: vermerk(b) }));
         if (alt()) return;
         // Der Dateiname ist nur der Händler. Gibt es ihn mehrfach, folgt eine Nummer, sonst würden sich die Dateien überschreiben.
-        dazu(fertigePdf.get(b.id), (b.haendler || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 60) || 'Beleg');
+        dazu(fertigePdf.get(b.id), sauber(b.haendler, 'Beleg'));
       }
       const je = iphone ? dateien.length : JE_MAIL; for (let i = 0; i < dateien.length; i += je) pakete.push(dateien.slice(i, i + je));
       if (navigator.canShare?.({ files: pakete[0] })) { k.disabled = false; beschrifte(); }
@@ -352,7 +330,8 @@ function versandDetail(v) {
 /* ---------- Einstellungen und Sicherung ---------- */
 function einstellungen() {
   rette(); oeffneDlg('Einstellungen', `<form id="ef" onsubmit="return false">${feld('name', 'Dein Name', E.name, 'text', 'autocomplete="name"')}${feld('kuerzel', 'Kürzel', E.kuerzel, 'text', 'maxlength="10"')}${feld('email', 'E-Mail der Buchhaltung', E.email, 'email')}${feld('titel', 'Überschrift des Vermerks', E.titel)}${iphone ? '' : feld('betreffV', 'Betreff der E-Mail', E.betreffV ?? BETREFF)}<label>Text der E-Mail<textarea id="textV" rows="9">${esc(E.textV ?? TEXT)}</textarea></label><p style="color:var(--t3);margin-top:6px">Die App füllt aus: {Name}, {Kürzel}, {Summe}, {Anzahl}, {Datum}, {Liste}</p><button type="button" class="btn voll" id="vstandard">Standardtext wiederherstellen</button><div class="zwei">${'<label>Erstattung meist<select id="versatz">' + ['Im selben Monat', 'Im Folgemonat', 'Nach 2 Monaten', 'Nach 3 Monaten'].map((t, i) => `<option value="${i}" ${i === +E.versatz ? 'selected' : ''}>${t}</option>`).join('') + '</select></label>'}<label>Währung<select id="waehrung"><option ${E.waehrung === 'EUR' ? 'selected' : ''}>EUR</option><option ${E.waehrung === 'CHF' ? 'selected' : ''}>CHF</option></select></label></div></form>
-    <h2>Datensicherung</h2><p>Deine Belege liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div><p class="hinweis rot" id="vfehlt" hidden>Im Repository fehlt der Ordner „vendor“ oder ein Teil davon. Ohne ihn funktionieren Texterkennung und PDF-Import nicht.</p><p style="color:var(--t3);margin-top:22px">Spesenbuch Version ${VERSION}</p>`);
+    <h2>Briefpapier für Berichte</h2><p style="color:var(--t3)">Wähle einmal eure Word-Vorlage aus. Das Briefpapier bleibt auf dem Handy.</p><button type="button" class="btn voll" data-act="papierWahl">Word-Vorlage auswählen</button><p id="papierda" style="color:var(--t3);margin-top:6px">${briefpapier ? 'Geladen' : 'Noch nicht geladen'}</p>
+    <h2>Datensicherung</h2><p>Belege, Zeiten und Berichte liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div><p class="hinweis rot" id="vfehlt" hidden>Im Repository fehlt der Ordner „vendor“ oder ein Teil davon. Ohne ihn funktionieren Texterkennung und PDF-Import nicht.</p><p style="color:var(--t3);margin-top:22px">Cockpit Version ${VERSION}</p>`);
   if (!VORSCHAU) Promise.all(['tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'deu.traineddata.gz', 'pdf.min.js', 'jspdf.umd.min.js'].map(f => fetch('vendor/' + f, { method: 'HEAD' }))).then(a => { if ($('#vfehlt')) $('#vfehlt').hidden = !a.some(x => x.status === 404); }, () => { });
   delete dlg.dataset.beleg;
   $('#vstandard').onclick = () => { delete E.betreffV; delete E.textV; if (!iphone) $('#betreffV').value = BETREFF; $('#textV').value = TEXT; sichere('einst', E); toast('Standardtext wiederhergestellt'); };
@@ -361,9 +340,9 @@ function einstellungen() {
 const alsPuffer = t => { if (!/^data:image\/\w+;base64,/.test(t)) throw Error('Bild'); return Uint8Array.from(atob(t.split(',')[1]), c => c.charCodeAt(0)).buffer; };
 async function exportiere() {
   toast('Sicherung wird erstellt …', 9000);
-  const teile = ['{"app":"spesenbuch","version":1,"einst":' + JSON.stringify(E) + ',"reisen":' + JSON.stringify(reisen) + ',"versand":' + JSON.stringify(versand) + ',"belege":['];
+  const teile = ['{"app":"spesenbuch","version":1,"einst":' + JSON.stringify(E) + ',"reisen":' + JSON.stringify(reisen) + ',"versand":' + JSON.stringify(versand) + ',"zeiten":' + JSON.stringify(zeiten) + ',"berichte":' + JSON.stringify(berichte) + ',"briefpapier":' + JSON.stringify(briefpapier ? await alsText(briefpapier) : '') + ',"belege":['];
   for (const [i, b] of belege.entries()) teile.push((i ? ',' : '') + JSON.stringify({ ...b, seiten: await Promise.all(b.seiten.map(alsText)) }));
-  const datei = new File([...teile, ']}'], `Spesenbuch Sicherung ${iso()}.json`, { type: 'application/json' }), u = URL.createObjectURL(datei);
+  const datei = new File([...teile, ']}'], `Cockpit Sicherung ${iso()}.json`, { type: 'application/json' }), u = URL.createObjectURL(datei);
   rette(); frageD.innerHTML = `<h2>Sicherung bereit</h2><p>${anz(belege.length)}, ${(datei.size / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB</p><a class="btn haupt voll" style="color:#fff;text-decoration:none" href="${u}" download="${datei.name}">Datei speichern</a><button class="btn voll">Schließen</button>`;
   frageD.showModal(); frageD.onclose = () => { rette(); setTimeout(() => URL.revokeObjectURL(u), 60000); }; frageD.querySelector('button').onclick = () => frageD.close();
   frageD.querySelector('a').onclick = () => { E.gesichert = iso(); sichere('einst', E); if ($('#letzte')) $('#letzte').textContent = 'Letzte Sicherung: ' + tag(E.gesichert); };
@@ -371,11 +350,13 @@ async function exportiere() {
 async function importiere(f) {
   try {
     const d = JSON.parse(await f.text()); if (d.app !== 'spesenbuch' || ![d.belege, d.reisen, d.versand].every(Array.isArray)) throw Error('Format');
-    if (![...d.belege, ...d.reisen, ...d.versand].every(x => /^[\w-]{1,40}$/.test(x.id))) throw Error('Kennung');
+    d.zeiten ??= []; d.berichte ??= []; if (![d.zeiten, d.berichte].every(Array.isArray) || !d.zeiten.every(z => ART[z.art] && /^\d{4}-\d\d-\d\d$/.test(z.datum) && /^\d\d:\d\d$/.test(z.von) && /^\d\d:\d\d$/.test(z.bis) && Number.isFinite(+z.pause || 0)) || !d.berichte.every(b => b.felder && Array.isArray(b.themen))) throw Error('Format');
+    d.zeiten.forEach(z => z.pause = +z.pause || 0); const papier = d.briefpapier ? alsPuffer(d.briefpapier) : briefpapier;
+    if (![...d.belege, ...d.reisen, ...d.versand, ...d.zeiten, ...d.berichte].every(x => /^[\w-]{1,40}$/.test(x.id))) throw Error('Kennung');
     const bs = d.belege.map(b => ({ ...b, seiten: b.seiten.map(alsPuffer) }));
-    if (!await frage('Sicherung einspielen?', `${anz(bs.length)} aus der Datei ersetzen alle ${belege.length} Belege auf diesem Gerät.`, 'Ersetzen', true)) return;
-    await tx(['belege', 'reisen', 'versand', 'einst'], s => { for (const [n, l] of [['belege', bs], ['reisen', d.reisen], ['versand', d.versand], ['einst', [{ ...E, ...d.einst, id: 'e' }]]]) { s(n).clear(); l.forEach(o => s(n).put(o)); } });
-    belege = bs; reisen = d.reisen; versand = d.versand; E = { ...E, ...d.einst, id: 'e' }; migriere();
+    if (!await frage('Sicherung einspielen?', `${anz(bs.length)} aus der Datei ersetzen alle Belege, Reisen, Zeiten und Berichte auf diesem Gerät.`, 'Ersetzen', true)) return;
+    await tx(STORES, s => { for (const [n, l] of [['belege', bs], ['reisen', d.reisen], ['versand', d.versand], ['zeiten', d.zeiten], ['berichte', d.berichte], ['einst', [{ ...E, ...d.einst, id: 'e' }, ...(papier ? [{ id: 'briefpapier', bild: papier }] : [])]]]) { s(n).clear(); l.forEach(o => s(n).put(o)); } });
+    belege = bs; reisen = d.reisen; versand = d.versand; zeiten = d.zeiten; berichte = d.berichte; briefpapier = papier; E = { ...E, ...d.einst, id: 'e' }; migriere();
     if (dlg.open) dlg.close(); zeige(); toast('Sicherung eingespielt');
   } catch (e) { console.error(e); toast('Das ist keine gültige Sicherung. Es wurde nichts geändert.', 5000); }
 }
@@ -383,21 +364,16 @@ async function importiere(f) {
 /* ---------- Aktionen ---------- */
 const nach = (l, id) => l.find(x => x.id === id);
 const AKT = {
-  zu: () => dlg.close(), einstellungen, senden, export: exportiere, importWahl: () => $('#import').click(),
+  ...C_AKT,
+  zu: () => zurueck ? zurueck() : dlg.close(), einstellungen, senden, export: exportiere, importWahl: () => $('#import').click(),
   neu() {
     rette(); frageD.innerHTML = '<h2>Neuer Beleg</h2><button class="btn haupt voll">Foto aufnehmen</button><button class="btn voll">Bild oder PDF wählen</button><button class="btn voll">Abbrechen</button>';
     const [a, b, c] = frageD.querySelectorAll('button'); frageD.onclose = rette; a.onclick = () => { $('#kamera').click(); frageD.close(); }; b.onclick = () => { $('#datei').click(); frageD.close(); }; c.onclick = () => frageD.close(); frageD.showModal();
   },
   filter: id => { filter = id; zeige(); }, monat: id => { monat = id; zeige(); },
-  async belegErstattet(id) { const b = nach(belege, id); b.erstattetAm = b.erstattetAm ? '' : iso(); await sichere('belege', b); belegForm(b); toast(b.erstattetAm ? 'Als erstattet gespeichert' : 'Wartet wieder auf Erstattung'); }, beleg: id => belegForm(nach(belege, id)), reiseDetail: id => reiseDetail(nach(reisen, id)), versandDetail: id => versandDetail(nach(versand, id)),
-  reiseForm: id => reiseForm(nach(reisen, id)),
+  async belegErstattet(id) { const b = nach(belege, id); b.erstattetAm = b.erstattetAm ? '' : iso(); await sichere('belege', b); belegForm(b); toast(b.erstattetAm ? 'Als erstattet gespeichert' : 'Wartet wieder auf Erstattung'); }, beleg: id => belegForm(nach(belege, id)), versandDetail: id => versandDetail(nach(versand, id)),
   async zuordnen(id) { const r = nach(reisen, id), l = belege.filter(b => !b.reiseId && status(b) === 'offen' && b.datum >= r.von && b.datum <= r.bis); l.forEach(b => b.reiseId = id); await tx(['belege'], s => l.forEach(b => s('belege').put(b))).catch(fehlerSpeichern); reiseDetail(r); },
   async belegLoeschen(id) { if (!await frage('Beleg löschen?', 'Bild und Angaben werden endgültig entfernt.', 'Löschen', true)) return; belege = belege.filter(b => b.id !== id); await tx(['belege'], s => s('belege').delete(id)).catch(fehlerSpeichern); dlg.close(); },
-  async reiseLoeschen(id) {
-    if (!await frage('Reise löschen?', 'Die Belege bleiben erhalten, sind dann aber keiner Reise zugeordnet.', 'Löschen', true)) return;
-    const l = belege.filter(b => b.reiseId === id); l.forEach(b => b.reiseId = ''); reisen = reisen.filter(r => r.id !== id);
-    await tx(['belege', 'reisen'], s => { l.forEach(b => s('belege').put(b)); s('reisen').delete(id); }).catch(fehlerSpeichern); dlg.close();
-  },
   async erstattung(id) { const l = belege.filter(b => b.versandId === id), rest = l.filter(b => !b.erstattetAm), ziel = rest.length ? iso() : ''; (rest.length ? rest : l).forEach(b => b.erstattetAm = ziel); await tx(['belege'], s => l.forEach(b => s('belege').put(b))).catch(fehlerSpeichern); dlg.close(); toast(ziel ? 'Als erstattet gespeichert' : 'Wartet wieder auf Erstattung'); },
   async versandZurueck(id) {
     if (!await frage('Versand zurücknehmen?', 'Die Belege gelten dann wieder als nicht versendet. Eine schon abgeschickte E-Mail bleibt beim Empfänger.', 'Zurücknehmen', true)) return;
@@ -409,12 +385,13 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act],[data-tab]'); if (!b) return;
   if (b.dataset.tab) { tab = b.dataset.tab; zeige(); scrollTo(0, 0); } else AKT[b.dataset.act](b.dataset.id);
 });
-for (const id of ['kamera', 'datei', 'import']) $('#' + id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) id === 'import' ? importiere(f) : erfasse(f); };
+for (const id of ['kamera', 'datei', 'import', 'papier']) $('#' + id).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) id === 'import' ? importiere(f) : id === 'papier' ? ladePapier(f) : erfasse(f); };
 
 /* ---------- Beispieldaten nur für die Vorschau ---------- */
 async function beispiele() {
   E = { ...E, name: 'Mara Krüger', kuerzel: 'MK', email: 'buchhaltung@example.com' };
-  reisen = [{ id: 'r1', name: 'Hamburg, Kunde Müller', von: plus(-9), bis: plus(-7), grund: 'Besuch Kunde Müller' }, { id: 'r2', name: 'München, Messe', von: plus(-40), bis: plus(-37), grund: 'Messebesuch' }];
+  reisen = [['r1', 'Müller Logistik', 'Hamburg', -9, -7, 'Go-Live'], ['r2', 'Messe', 'München', -40, -37, 'Messebesuch'], ['r3', 'Berger Transporte', 'Ulm', -1, 1, 'Schulung Disposition']].map(([id, kunde, ort, a, b, grund]) => ({ id, kunde, ort, name: kunde + ', ' + ort, von: plus(a), vorVon: plus(a + 1), vorBis: plus(b), bis: plus(b), grund }));
+  zeiten = [['r1', 'anreise', -9, '13:00', '18:30', 0], ['r1', 'vorort', -8, '08:00', '16:30', 30], ['r1', 'vorort', -7, '08:00', '13:00', 0], ['r1', 'abreise', -7, '13:30', '19:00', 15], ['r3', 'anreise', -1, '15:00', '17:10', 0]].map(([reiseId, art, d, von, bis, pause], i) => ({ id: 'z' + i, reiseId, art, datum: plus(d), von, bis, pause, notiz: '' }));
   versand = [{ id: 'v1', datum: plus(-34), empfaenger: E.email }, { id: 'v2', datum: plus(-28), empfaenger: E.email }, { id: 'v3', datum: plus(-60), empfaenger: E.email }, { id: 'v4', datum: plus(-70), empfaenger: E.email }];
   const roh = [['Hotel Hafenblick', 23800, -7, 'Hotel', 'r1', ''], ['Taxi Nord', 2460, -9, 'Bahn, Flug, Taxi', 'r1', ''], ['Restaurant Elbufer', 8740, -8, 'Essen, Bewirtung', 'r1', ''], ['Parkhaus City', 1800, -2, 'Tanken, Parken', '', ''], ['Bahnfahrt München', 13990, -40, 'Bahn, Flug, Taxi', 'r2', 'v1'], ['Hotel Isartor', 41700, -37, 'Hotel', 'r2', 'v2'], ['Bürobedarf Lang', 3215, -62, 'Material', '', 'v3'], ['Bahnfahrt Ulm', 6480, -75, 'Bahn, Flug, Taxi', '', 'v4']];
   belege = [];
@@ -428,11 +405,11 @@ async function beispiele() {
 }
 (async () => {
   try {
-    DB = await oeffne(); [belege, reisen, versand] = await Promise.all(['belege', 'reisen', 'versand'].map(alle)); Object.assign(E, (await alle('einst'))[0]); migriere();
+    DB = await oeffne(); [belege, reisen, versand, zeiten, berichte] = await Promise.all(['belege', 'reisen', 'versand', 'zeiten', 'berichte'].map(alle)); const einst = await alle('einst'); Object.assign(E, einst.find(x => x.id === 'e')); briefpapier = einst.find(x => x.id === 'briefpapier')?.bild || null; migriere();
     // Fotos aus älteren Versionen (Blob) in das haltbare Format umwandeln
     for (const b of belege) if (b.seiten.some(s => s instanceof Blob)) try { b.seiten = await Promise.all(b.seiten.map(async s => s instanceof Blob ? s.arrayBuffer() : s)); await sichere('belege', b); } catch (e) { console.warn('Bild nicht lesbar', b.id, e); }
   } catch (e) { console.error(e); if (!VORSCHAU) toast('Kein Speicherzugriff. Bitte nicht im privaten Modus öffnen.', 15000); }
-  if (VORSCHAU) { $('#demo').hidden = false; if (!belege.length) { await document.fonts.load('500 40px Ubuntu').catch(() => { }); await beispiele(); await tx(['belege', 'reisen', 'versand', 'einst'], s => { belege.forEach(o => s('belege').put(o)); reisen.forEach(o => s('reisen').put(o)); versand.forEach(o => s('versand').put(o)); s('einst').put(E); }).catch(console.error); } }
+  if (VORSCHAU) { $('#demo').hidden = false; if (!belege.length) { await document.fonts.load('500 40px Ubuntu').catch(() => { }); await beispiele(); await tx(STORES, s => { zeiten.forEach(o => s('zeiten').put(o)); belege.forEach(o => s('belege').put(o)); reisen.forEach(o => s('reisen').put(o)); versand.forEach(o => s('versand').put(o)); s('einst').put(E); }).catch(console.error); } }
   else { navigator.storage?.persist?.().catch(() => { }); if (navigator.serviceWorker) {
     const hatte = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js').catch(console.error);
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hatte && !dlg.open && !frageD.open) location.reload(); });
