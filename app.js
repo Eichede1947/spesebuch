@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 15;
+const VERSION = 16;
 const $ = s => document.querySelector(s);
 const VORSCHAU = self !== top || location.hash === '#demo';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
