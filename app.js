@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 5;
+const VERSION = 6;
 const $ = s => document.querySelector(s);
 const VORSCHAU = self !== top || location.hash === '#demo';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -241,70 +241,101 @@ function reiseDetail(r) {
 }
 
 /* ---------- Versand ---------- */
+// Vorlagen für die Mail. Platzhalter in geschweiften Klammern füllt die App aus.
+const BETREFF = 'Spesenabrechnung {Name}, {Summe}';
+const TEXT = 'Guten Tag,\n\nanbei meine Spesenbelege:\n\n{Liste}\n\nGesamt: {Summe}\n\nViele Grüße\n{Name}';
+const fuelle = (vorlage, w) => {
+  const werte = { name: E.name || E.kuerzel, 'kürzel': E.kuerzel || (w[0] ? kuerzel(w[0]) : ''), summe: geld(summe(w)), anzahl: anz(w.length), datum: tag(iso()), liste: w.map(b => `- ${tag(b.datum)}, ${b.haendler || 'Beleg'}, ${grund(b)}: ${geld(b.betrag)}`).join('\n') };
+  return vorlage.replace(/\{([^{}]+)\}/g, (g, k) => werte[k.trim().toLowerCase()] ?? g).replace(/[ \t]+,/g, ',').trim();
+};
+const JE_MAIL = 10; // Chrome auf Android teilt höchstens 10 Dateien auf einmal, das iPhone kennt diese Grenze nicht.
+
 function senden(reiseId) {
   const l = belege.filter(b => status(b) === 'offen' && !fehlt(b).length && (!reiseId || b.reiseId === reiseId)).sort((a, b) => a.datum.localeCompare(b.datum));
-  rette(); oeffneDlg('Belege versenden', `<form id="sf" novalidate>${l.map(b => `<label class="check"><input type="checkbox" name="b" value="${esc(b.id)}" checked><span>${esc(b.haendler || 'Beleg')}<small>${tag(b.datum)}${reise(b) ? ' · ' + esc(reise(b).name) : ''}</small></span><span class="betrag">${geld(b.betrag)}</span></label>`).join('')}
-    <h2 id="sgesamt"></h2>${feld('sempf', 'E-Mail der Buchhaltung', E.email, 'email', 'required autocomplete="email"')}${monatWahl('smonat', l)}
-    <label class="check"><input type="checkbox" id="suebersicht"><span>Übersicht beilegen<small>Zusätzliche Datei mit Liste und Summe</small></span></label><p class="hinweis rot" id="sfehler" role="alert" hidden></p><button class="btn haupt voll" id="sbau">Dateien erstellen</button></form>`, 'Abbrechen');
+  rette(); oeffneDlg('Belege versenden', `<form id="sf" novalidate>${VORSCHAU && self !== top ? '<p class="hinweis">In der Vorschau lässt sich nichts versenden. In der installierten App öffnet der Knopf unten das Teilen-Menü mit Outlook.</p>' : ''}
+    ${l.map(b => `<label class="check"><input type="checkbox" name="b" value="${esc(b.id)}" checked><span>${esc(b.haendler || 'Beleg')}<small>${tag(b.datum)}${reise(b) ? ' · ' + esc(reise(b).name) : ''}</small></span><span class="betrag">${geld(b.betrag)}</span></label>`).join('')}
+    <h2 id="sgesamt"></h2>${monatWahl('smonat', l)}
+    <h2>E-Mail</h2>${feld('sempf', 'An', E.email, 'email', 'autocomplete="email" autocapitalize="off"')}${feld('sbetreff', 'Betreff', '')}<label>Text<textarea id="stext" rows="10"></textarea></label>
+    <label class="check"><input type="checkbox" id="suebersicht"><span>Übersicht beilegen<small>Zusätzliche Datei mit Liste und Summe</small></span></label>
+    <p class="hinweis rot" id="sfehler" role="alert" hidden></p><button class="btn cta voll" id="sbau" disabled>Dateien werden erstellt …</button>
+    <p style="color:var(--t3);margin-top:8px">Wähle im Teilen-Menü Outlook. Die Adresse wird dabei kopiert, füge sie dort bei „An“ ein.</p>
+    <ul id="sdateien" hidden></ul><button type="button" class="btn voll" id="fix" hidden>Als versendet markieren</button></form>`, 'Abbrechen');
   delete dlg.dataset.beleg;
-  const wahl = () => l.filter(b => $(`#sf input[value="${b.id}"]`).checked), neu = () => { const w = wahl(); $('#sgesamt').textContent = `${anz(w.length)}, ${geld(summe(w))}`; $('#sbau').disabled = !w.length; };
-  neu(); $('#sf').onchange = async ev => { neu(); if (ev.target.id === 'smonat' && ev.target.value) { await setzeMonat(wahl(), ev.target.value); toast('Monat für die gewählten Belege gesetzt'); } };
-  $('#sf').onsubmit = async ev => {
-    ev.preventDefault(); $('#sfehler').hidden = true; const w = wahl(), empf = $('#sempf').value.trim(), k = $('#sbau');
-    if (!/^\S+@\S+\.\S+$/.test(empf)) { $('#sfehler').textContent = 'Bitte gib die E-Mail-Adresse der Buchhaltung ein.'; $('#sfehler').hidden = false; return $('#sempf').focus(); }
-    k.disabled = true; k.textContent = 'Dateien werden erstellt …'; let gerade = '';
+  const iphone = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const k = $('#sbau'), fertigePdf = new Map(), eigen = new Set(); let lauf = 0, t, pakete = [], dran = 0, urls = [], ohneKopie = false;
+  const wahl = () => l.filter(b => $(`#sf input[value="${b.id}"]`).checked), da = () => k.isConnected;
+  const fehler = m => { $('#sfehler').textContent = m || ''; $('#sfehler').hidden = !m; };
+  const beschrifte = () => k.textContent = pakete.length > 1 ? `Mail ${dran + 1} von ${pakete.length} an Outlook übergeben` : 'An Outlook übergeben';
+
+  // Die Dateien entstehen im Voraus, damit ein einziger Tipp genügt: Das Teilen-Menü öffnet sich nur direkt nach einem Tipp.
+  async function baue() {
+    const n = ++lauf, w = wahl(), alt = () => n !== lauf || !da(); let gerade = '';
+    k.disabled = true; pakete = []; dran = 0; fehler();
+    if (!w.length) return k.textContent = 'Kein Beleg gewählt';
+    k.textContent = 'Dateien werden erstellt …';
     try {
-      if (!E.email) { E.email = empf; sichere('einst', E); }
       const dateien = [], namen = new Set();
-      const dazu = (blob, name) => { let n = name, i = 2; while (namen.has(n.toLowerCase())) n = `${name} ${i++}`; namen.add(n.toLowerCase()); dateien.push(new File([blob], n + '.pdf', { type: 'application/pdf' })); };
+      const dazu = (blob, name) => { let x = name, i = 2; while (namen.has(x.toLowerCase())) x = `${name} ${i++}`; namen.add(x.toLowerCase()); dateien.push(new File([blob], x + '.pdf', { type: 'application/pdf' })); };
       if ($('#suebersicht').checked) {
-        const g = new Map(); let nr = 0;
+        gerade = 'Übersicht'; const g = new Map(); let nr = 0;
         for (const b of w) { if (!g.has(b.reiseId)) g.set(b.reiseId, { name: reise(b)?.name || 'Ohne Reise', l: [] }); g.get(b.reiseId).l.push(b); }
-        gerade = 'Übersicht'; dazu(await uebersichtPdf({ titel: E.titel, kopf: [E.name && ['Name', E.name], ['Kürzel', E.kuerzel || kuerzel(w[0])], ['Datum', tag(iso())]].filter(Boolean), summe: geld(summe(w)), gruppen: [...g.values()].map(x => ({ name: x.name, summe: geld(summe(x.l)), zeilen: x.l.map(b => ({ nr: ++nr, datum: tag(b.datum), haendler: b.haendler || '-', grund: grund(b), betrag: geld(b.betrag) })) })) }), `${iso()} Übersicht`);
+        const pdf = await uebersichtPdf({ titel: E.titel, kopf: [E.name && ['Name', E.name], ['Kürzel', E.kuerzel || kuerzel(w[0])], ['Datum', tag(iso())]].filter(Boolean), summe: geld(summe(w)), gruppen: [...g.values()].map(x => ({ name: x.name, summe: geld(summe(x.l)), zeilen: x.l.map(b => ({ nr: ++nr, datum: tag(b.datum), haendler: b.haendler || '-', grund: grund(b), betrag: geld(b.betrag) })) })) });
+        if (alt()) return; dazu(pdf, 'Übersicht');
       }
       for (const [i, b] of w.entries()) {
         k.textContent = `Beleg ${i + 1} von ${w.length} …`; gerade = `${b.haendler || 'Beleg'} vom ${tag(b.datum)}`;
-        dazu(await belegPdf({ titel: `${b.haendler || 'Beleg'}, ${tag(b.datum)}, ${geld(b.betrag)}`, seiten: b.seiten, vermerk: vermerk(b) }), `${b.datum} ${(b.haendler || 'Beleg').replace(/[^\p{L}\p{N} _-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)} ${(b.betrag / 100).toFixed(2)} ${E.waehrung === 'CHF' ? 'CHF' : 'EUR'}`);
+        if (!fertigePdf.has(b.id)) fertigePdf.set(b.id, await belegPdf({ titel: b.haendler || 'Beleg', seiten: b.seiten, vermerk: vermerk(b) }));
+        if (alt()) return;
+        // Der Dateiname ist nur der Händler. Gibt es ihn mehrfach, folgt eine Nummer, sonst würden sich die Dateien überschreiben.
+        dazu(fertigePdf.get(b.id), (b.haendler || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 60) || 'Beleg');
       }
-      if (dlg.open && $('#sbau') === k) uebergabe(w, empf, dateien);
-    } catch (e) { console.error(e); k.disabled = false; k.textContent = 'Dateien erstellen'; if ($('#sfehler')) { $('#sfehler').textContent = `Fehler bei „${gerade}“: ${e?.message || e}. Nimm den Haken dort heraus und versuche es noch einmal.`; $('#sfehler').hidden = false; } }
+      const je = iphone ? dateien.length : JE_MAIL; for (let i = 0; i < dateien.length; i += je) pakete.push(dateien.slice(i, i + je));
+      if (navigator.canShare?.({ files: pakete[0] })) { k.disabled = false; beschrifte(); }
+      else {
+        // Nur für Geräte ohne Teilen-Menü, etwa am Computer
+        k.textContent = 'Teilen auf diesem Gerät nicht möglich'; urls.forEach(u => URL.revokeObjectURL(u)); urls = dateien.map(d => URL.createObjectURL(d));
+        $('#sdateien').hidden = $('#fix').hidden = false; $('#sdateien').innerHTML = dateien.map((d, i) => `<li><a class="zeile" style="color:inherit;text-decoration:none" href="${urls[i]}" download="${esc(d.name)}"><span>${esc(d.name)}</span><span class="betrag"><small>Speichern</small></span></a></li>`).join('');
+      }
+    } catch (e) { console.error(e); if (alt()) return; k.textContent = 'An Outlook übergeben'; fehler(`Fehler bei „${gerade}“: ${e?.message || e}. Nimm den Haken dort heraus.`); }
+  }
+  const neu = () => {
+    const w = wahl(); $('#sgesamt').textContent = `${anz(w.length)}, ${geld(summe(w))}`;
+    // Selbst geänderte Felder bleiben unangetastet.
+    if (!eigen.has('sbetreff')) $('#sbetreff').value = fuelle(E.betreffV ?? BETREFF, w);
+    if (!eigen.has('stext')) $('#stext').value = fuelle(E.textV ?? TEXT, w);
+    clearTimeout(t); lauf++; k.disabled = true; t = setTimeout(baue, 150);
   };
-}
-const JE_MAIL = 10; // Chrome auf Android teilt höchstens 10 Dateien auf einmal
-let dateiUrls = [];
-function uebergabe(w, empf, dateien) {
-  dateiUrls.forEach(u => URL.revokeObjectURL(u)); dateiUrls = dateien.map(d => URL.createObjectURL(d));
-  const betreff = `${E.titel} ${E.name || E.kuerzel || kuerzel(w[0])}, ${geld(summe(w))}`;
-  const text = `Guten Tag,\n\nanbei meine Spesen, jeder Beleg als eigene Datei:\n\n${w.map(b => `- ${tag(b.datum)}, ${b.haendler || 'Beleg'}, ${grund(b)}: ${geld(b.betrag)}`).join('\n')}\n\nGesamt: ${geld(summe(w))}\n\nViele Grüße${E.name ? '\n' + E.name : ''}`;
-  const felder = an => an + encodeURIComponent(empf).replace('%40', '@') + (an ? '&' : '?') + 'subject=' + encodeURIComponent(betreff) + '&body=' + encodeURIComponent(text.replace(/\n/g, '\r\n'));
-  const pakete = []; for (let i = 0; i < dateien.length; i += JE_MAIL) pakete.push(dateien.slice(i, i + JE_MAIL));
-  const kann = !!navigator.canShare?.({ files: pakete[0] }), n = dateien.length, stueck = x => x === 1 ? '1 Datei' : x + ' Dateien';
-  rette(); oeffneDlg('Mit Outlook senden', `<p style="padding-top:12px"><b>${anz(w.length)}, ${geld(summe(w))}</b><br>${stueck(n)}, ${(dateien.reduce((s, d) => s + d.size, 0) / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB</p>
-    ${VORSCHAU && self !== top ? '<p class="hinweis">In der Vorschau lässt sich nichts versenden. In der installierten App öffnet sich hier Outlook.</p>' : ''}
-    <p style="margin-top:10px">An <b>${esc(empf)}</b></p>
-    ${kann ? pakete.map((p, i) => `<button class="btn cta voll" data-paket="${i}">${pakete.length > 1 ? `Mail ${i + 1} von ${pakete.length}: ` : ''}${stueck(p.length)} an Outlook übergeben</button>`).join('') + `<p style="color:var(--t3);margin-top:6px">Wähle im Teilen-Menü Outlook. Fehlt es dort, tippe am Ende der App-Reihe auf „Mehr“. Jeder Beleg hängt als eigenes PDF an der Mail. Adresse, Betreff und Text kannst du hier kopieren und in Outlook einfügen.${pakete.length > 1 ? ' Mehr als 10 Dateien passen nicht in eine Übergabe, deshalb sind es mehrere Mails.' : ''}</p>` : ''}
-    <div class="reihe" style="flex-wrap:nowrap"><button class="btn" data-kopie="an">Adresse</button><button class="btn" data-kopie="betreff">Betreff</button><button class="btn" data-kopie="text">Text</button></div>
-    <h2>${kann ? 'Andere Möglichkeit' : 'Dateien'}</h2><p style="color:var(--t3);margin-bottom:8px">Tippe auf jede Datei, um sie zu speichern. Outlook öffnet dann eine Mail mit Empfänger, Betreff und Text, dort hängst du die Dateien an.</p>
-    <ul>${dateien.map((d, i) => `<li><a class="zeile" style="color:inherit;text-decoration:none" href="${dateiUrls[i]}" download="${esc(d.name)}"><span>${esc(d.name)}</span><span class="betrag"><small>Speichern</small></span></a></li>`).join('')}</ul>
-    <a class="btn voll" style="text-decoration:none" id="outlook" href="ms-outlook://compose?${esc(felder('to='))}">Outlook öffnen</a>
-    ${kann ? '' : `<a class="btn voll" style="text-decoration:none" id="mail" href="mailto:${esc(felder(''))}">Anderes Mailprogramm öffnen</a>`}
-    <h2>${pakete.length > 1 && kann ? 'Alle Mails abgeschickt?' : 'E-Mail abgeschickt?'}</h2><p style="color:var(--t3)">Erst dann zählen die Belege als versendet.</p><button class="btn voll" id="fix">Als versendet markieren</button>`, 'Abbrechen');
-  // Meldet sich Outlook nicht, bleibt die Seite sichtbar.
-  $('#outlook').onclick = () => { let weg = false; const f = () => weg = true; document.addEventListener('visibilitychange', f, { once: true }); window.addEventListener('blur', f, { once: true }); setTimeout(() => { if (!weg) toast('Outlook hat sich nicht geöffnet. Ist die App installiert?', 5000); }, 2500); };
-  const iphone = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1), weg = new Set();
-  dlg.querySelectorAll('[data-kopie]').forEach(k => k.onclick = () => navigator.clipboard.writeText({ an: empf, betreff, text }[k.dataset.kopie]).then(() => toast('Kopiert'), () => toast('Kopieren nicht möglich')));
-  dlg.querySelectorAll('[data-paket]').forEach(k => k.onclick = () => {
-    const i = +k.dataset.paket, titel = betreff + (pakete.length > 1 ? ` (${i + 1}/${pakete.length})` : '');
-    // Auf dem iPhone nur die Dateien übergeben, damit zusätzlicher Text die Anhänge nicht verdrängt.
-    navigator.share(iphone ? { files: pakete[i] } : { files: pakete[i], title: titel, text }).then(() => { weg.add(i); k.classList.remove('cta'); if (weg.size === pakete.length) $('#fix')?.classList.add('haupt'); }, e => { if (e.name !== 'AbortError') toast(`Teilen nicht möglich (${e.name}). Bitte die Dateien einzeln speichern und anhängen.`, 6000); });
-  });
-  $('#fix').onclick = async () => {
-    const v = { id: neueId(), datum: iso(), empfaenger: empf };
+  neu();
+  $('#sf').oninput = ev => { if (['sbetreff', 'stext'].includes(ev.target.id)) eigen.add(ev.target.id); };
+  $('#sf').onchange = async ev => {
+    if (ev.target.type === 'checkbox') neu();
+    if (ev.target.id === 'smonat' && ev.target.value) { await setzeMonat(wahl(), ev.target.value); toast('Monat für die gewählten Belege gesetzt'); }
+  };
+  const markiere = async () => {
+    const w = wahl(), v = { id: neueId(), datum: iso(), empfaenger: $('#sempf').value.trim() }; if (!w.length) return;
     try {
       await tx(['belege', 'versand'], s => { s('versand').put(v); w.forEach(b => s('belege').put({ ...b, versandId: v.id, grund: grund(b), kuerzel: kuerzel(b) })); });
       versand.push(v); w.forEach(b => Object.assign(b, { grund: grund(b), kuerzel: kuerzel(b), versandId: v.id }));
       tab = 'versand'; dlg.close(); toast('Als versendet gespeichert');
     } catch (e) { fehlerSpeichern(e); }
+  };
+  $('#fix').onclick = markiere;
+  $('#sf').onsubmit = ev => {
+    ev.preventDefault(); if (k.disabled || !pakete.length) return;
+    const empf = $('#sempf').value.trim(), betreff = $('#sbetreff').value.trim(), text = $('#stext').value;
+    if (!/^\S+@\S+\.\S+$/.test(empf)) { fehler('Bitte gib unter „An“ eine E-Mail-Adresse ein.'); return $('#sempf').focus(); }
+    fehler(); if (!E.email) { E.email = empf; sichere('einst', E); }
+    if (!ohneKopie) navigator.clipboard?.writeText(empf).catch(() => { });
+    navigator.share({ files: pakete[dran], title: betreff + (pakete.length > 1 ? ` (${dran + 1}/${pakete.length})` : ''), text }).then(async () => {
+      if (!da()) return;
+      if (dran + 1 < pakete.length) { dran++; return beschrifte(); }
+      $('#fix').hidden = false;
+      if (await frage('E-Mail abgeschickt?', 'Dann speichert die App die Belege als versendet.', 'Ja, versendet')) markiere();
+    }, e => {
+      if (!da() || e.name === 'AbortError') return;
+      if (e.name === 'NotAllowedError' && !ohneKopie) { ohneKopie = true; return fehler('Das Teilen-Menü hat sich nicht geöffnet. Bitte tippe noch einmal auf den Knopf.'); }
+      fehler(`Teilen nicht möglich: ${e.message || e.name}`);
+    });
   };
 }
 function versandDetail(v) {
@@ -318,10 +349,11 @@ function versandDetail(v) {
 
 /* ---------- Einstellungen und Sicherung ---------- */
 function einstellungen() {
-  rette(); oeffneDlg('Einstellungen', `<form id="ef" onsubmit="return false">${feld('name', 'Dein Name', E.name, 'text', 'autocomplete="name"')}${feld('kuerzel', 'Kürzel', E.kuerzel, 'text', 'maxlength="10"')}${feld('email', 'E-Mail der Buchhaltung', E.email, 'email')}${feld('titel', 'Überschrift des Vermerks', E.titel)}<div class="zwei">${'<label>Erstattung meist<select id="versatz">' + ['Im selben Monat', 'Im Folgemonat', 'Nach 2 Monaten', 'Nach 3 Monaten'].map((t, i) => `<option value="${i}" ${i === +E.versatz ? 'selected' : ''}>${t}</option>`).join('') + '</select></label>'}<label>Währung<select id="waehrung"><option ${E.waehrung === 'EUR' ? 'selected' : ''}>EUR</option><option ${E.waehrung === 'CHF' ? 'selected' : ''}>CHF</option></select></label></div></form>
+  rette(); oeffneDlg('Einstellungen', `<form id="ef" onsubmit="return false">${feld('name', 'Dein Name', E.name, 'text', 'autocomplete="name"')}${feld('kuerzel', 'Kürzel', E.kuerzel, 'text', 'maxlength="10"')}${feld('email', 'E-Mail der Buchhaltung', E.email, 'email')}${feld('titel', 'Überschrift des Vermerks', E.titel)}${feld('betreffV', 'Betreff der E-Mail', E.betreffV ?? BETREFF)}<label>Text der E-Mail<textarea id="textV" rows="9">${esc(E.textV ?? TEXT)}</textarea></label><p style="color:var(--t3);margin-top:6px">Die App füllt aus: {Name}, {Kürzel}, {Summe}, {Anzahl}, {Datum}, {Liste}</p><button type="button" class="btn voll" id="vstandard">Standardtext wiederherstellen</button><div class="zwei">${'<label>Erstattung meist<select id="versatz">' + ['Im selben Monat', 'Im Folgemonat', 'Nach 2 Monaten', 'Nach 3 Monaten'].map((t, i) => `<option value="${i}" ${i === +E.versatz ? 'selected' : ''}>${t}</option>`).join('') + '</select></label>'}<label>Währung<select id="waehrung"><option ${E.waehrung === 'EUR' ? 'selected' : ''}>EUR</option><option ${E.waehrung === 'CHF' ? 'selected' : ''}>CHF</option></select></label></div></form>
     <h2>Datensicherung</h2><p>Deine Belege liegen nur auf diesem Handy. Sichere sie regelmäßig, zum Beispiel in deine Cloud.</p><p style="color:var(--t3);margin-top:6px" id="letzte">${E.gesichert ? 'Letzte Sicherung: ' + tag(E.gesichert) : 'Noch nie gesichert'}</p><div class="reihe"><button class="btn" data-act="export">Sichern</button><button class="btn" data-act="importWahl">Wiederherstellen</button></div><p class="hinweis rot" id="vfehlt" hidden>Im Repository fehlt der Ordner „vendor“ oder ein Teil davon. Ohne ihn funktionieren Texterkennung und PDF-Import nicht.</p><p style="color:var(--t3);margin-top:22px">Spesenbuch Version ${VERSION}</p>`);
   if (!VORSCHAU) Promise.all(['tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'deu.traineddata.gz', 'pdf.min.js', 'jspdf.umd.min.js'].map(f => fetch('vendor/' + f, { method: 'HEAD' }))).then(a => { if ($('#vfehlt')) $('#vfehlt').hidden = !a.some(x => x.status === 404); }, () => { });
   delete dlg.dataset.beleg;
+  $('#vstandard').onclick = () => { delete E.betreffV; delete E.textV; $('#betreffV').value = BETREFF; $('#textV').value = TEXT; sichere('einst', E); toast('Standardtext wiederhergestellt'); };
   $('#ef').oninput = ev => { const k = ev.target.id; E[k] = k === 'versatz' ? +ev.target.value : ev.target.value; sichere('einst', E); };
 }
 const alsPuffer = t => { if (!/^data:image\/\w+;base64,/.test(t)) throw Error('Bild'); return Uint8Array.from(atob(t.split(',')[1]), c => c.charCodeAt(0)).buffer; };
