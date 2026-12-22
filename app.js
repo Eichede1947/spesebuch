@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 9;
+const VERSION = 12;
 const $ = s => document.querySelector(s);
 const VORSCHAU = self !== top || location.hash === '#demo';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -46,7 +46,8 @@ const monatWahl = (id, l, extra = '') => {
 const setzeMonat = (l, m) => { l.forEach(b => b.monat = m); return tx(['belege'], s => l.forEach(b => s('belege').put(b))).catch(fehlerSpeichern); };
 // Übernimmt Daten aus der ersten Version (Datum und Erstattung standen dort am Versand).
 function migriere() {
-  for (const r of reisen) { r.kunde ??= r.name; r.ort ??= ''; r.vorVon ||= r.von || ''; r.vorBis ||= r.bis || ''; }
+  for (const z of zeiten) z.nachgetragenAm ??= '';
+  for (const r of reisen) { r.kunde ??= r.name; if (r.typ !== 'intern') r.typ = 'extern'; r.ort ??= ''; r.vorVon ||= r.von || ''; r.vorBis ||= r.bis || ''; }
   for (const b of belege) {
     const v = vers(b);
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.monat || '')) b.monat = v?.erwartet?.slice(0, 7) || vorschlag();
@@ -62,7 +63,7 @@ const nachDatum = (a, b) => (b.datum || '9999').localeCompare(a.datum || '9999')
 const passendeReise = d => d && reisen.find(r => r.von && r.von <= d && d <= (r.bis || r.von));
 
 /* ---------- Ansichten ---------- */
-let tab = 'start', filter = 'alle', monat = '';
+let leisteTab = '', tab = 'start', filter = 'alle', monat = '';
 const zeile = b => {
   const f = fehlt(b), s = status(b);
   const st = s === 'offen' ? (f.length ? ['fehlt', 'Fehlt: ' + f.join(', ')] : ['offen', 'Nicht versendet']) : s === 'versendet' ? ['versendet', 'Versendet'] : ['erstattet', 'Erstattet am ' + tag(b.erstattetAm)];
@@ -75,7 +76,7 @@ const vZeile = v => {
 const leer = (t, p, act, l) => `<div class="leer"><h3>${t}</h3><p>${p}</p>${act ? `<button class="btn haupt" data-act="${act}">${l}</button>` : ''}</div>`;
 
 const ANSICHT = {
-  ...C_ANSICHT,
+  ...C_ANSICHT, ...A_ANSICHT,
   uebersicht() {
     const warten = belege.filter(b => status(b) !== 'erstattet'), da = belege.filter(b => status(b) === 'erstattet'), daM = b => b.erstattetAm.slice(0, 7), jetzt = heuteM();
     const von = [jetzt, ...da.map(daM)].sort()[0], ab = von < monatPlus(-11) ? monatPlus(-11) : von, bis = [monatPlus(3), ...warten.map(eMonat)].sort().pop();
@@ -107,10 +108,10 @@ const ANSICHT = {
 function zeige() {
   $('#avatar').textContent = E.kuerzel.slice(0, 3); $('#avatar').hidden = !E.kuerzel;
   const spesen = ['uebersicht', 'belege', 'versand'].includes(tab);
-  $('#titel').textContent = { start: 'Cockpit', reisen: 'Reisen', zeiten: 'Zeiterfassung' }[tab] || 'Spesen';
-  document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === tab || (spesen && b.dataset.tab === 'uebersicht') ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('#titel').textContent = { start: 'Cockpit', reisen: 'Reisen', zeiten: 'Zeiterfassung', praemie: 'Außendienstprämie', auswertung: 'Auswertung' }[tab] || 'Spesen';
+  document.querySelectorAll('nav [data-tab]').forEach(b => b.dataset.tab === tab || (spesen && b.dataset.tab === 'uebersicht') || (['praemie', 'auswertung'].includes(tab) && b.dataset.tab === 'start') ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const links = $('.monate')?.scrollLeft; $('#main').innerHTML = (spesen ? `<div class="sub">${[['uebersicht', 'Übersicht'], ['belege', 'Belege'], ['versand', 'Versand']].map(([k, t]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="true"' : ''}>${t}</button>`).join('')}</div>` : '') + ANSICHT[tab]();
-  const leiste = $('.monate'); if (leiste) leiste.scrollLeft = links ?? Math.max(0, (leiste.querySelector(`[aria-label^="${monatName(heuteM())}"]`)?.offsetLeft || 0) - leiste.offsetLeft - 70);
+  const leiste = $('.monate'); if (leiste) leiste.scrollLeft = (leisteTab === tab ? links : null) ?? Math.max(0, ((tab === 'praemie' && leiste.querySelector('[aria-pressed=true]') || leiste.querySelector(`[aria-label^="${monatName(heuteM())}"]`))?.offsetLeft || 0) - leiste.offsetLeft - 70); leisteTab = tab;
 }
 
 /* ---------- Dialoge ---------- */
@@ -350,7 +351,7 @@ async function exportiere() {
 async function importiere(f) {
   try {
     const d = JSON.parse(await f.text()); if (d.app !== 'spesenbuch' || ![d.belege, d.reisen, d.versand].every(Array.isArray)) throw Error('Format');
-    d.zeiten ??= []; d.berichte ??= []; if (![d.zeiten, d.berichte].every(Array.isArray) || !d.zeiten.every(z => ART[z.art] && /^\d{4}-\d\d-\d\d$/.test(z.datum) && /^\d\d:\d\d$/.test(z.von) && /^\d\d:\d\d$/.test(z.bis) && Number.isFinite(+z.pause || 0)) || !d.berichte.every(b => b.felder && Array.isArray(b.themen))) throw Error('Format');
+    d.zeiten ??= []; d.berichte ??= []; if (![d.zeiten, d.berichte].every(Array.isArray) || !d.zeiten.every(z => ART[z.art] && /^\d{4}-\d\d-\d\d$/.test(z.datum) && /^\d\d:\d\d$/.test(z.von) && /^\d\d:\d\d$/.test(z.bis) && Number.isFinite(+z.pause || 0) && /^(\d{4}-\d\d-\d\d)?$/.test(z.nachgetragenAm || '')) || !d.berichte.every(b => b.felder && Array.isArray(b.themen))) throw Error('Format');
     d.zeiten.forEach(z => z.pause = +z.pause || 0); const papier = d.briefpapier ? alsPuffer(d.briefpapier) : briefpapier;
     if (![...d.belege, ...d.reisen, ...d.versand, ...d.zeiten, ...d.berichte].every(x => /^[\w-]{1,40}$/.test(x.id))) throw Error('Kennung');
     const bs = d.belege.map(b => ({ ...b, seiten: b.seiten.map(alsPuffer) }));
@@ -364,7 +365,7 @@ async function importiere(f) {
 /* ---------- Aktionen ---------- */
 const nach = (l, id) => l.find(x => x.id === id);
 const AKT = {
-  ...C_AKT,
+  ...C_AKT, ...A_AKT,
   zu: () => zurueck ? zurueck() : dlg.close(), einstellungen, senden, export: exportiere, importWahl: () => $('#import').click(),
   neu() {
     rette(); frageD.innerHTML = '<h2>Neuer Beleg</h2><button class="btn haupt voll">Foto aufnehmen</button><button class="btn voll">Bild oder PDF wählen</button><button class="btn voll">Abbrechen</button>';
@@ -389,9 +390,9 @@ for (const id of ['kamera', 'datei', 'import', 'papier']) $('#' + id).onchange =
 
 /* ---------- Beispieldaten nur für die Vorschau ---------- */
 async function beispiele() {
-  E = { ...E, name: 'Mara Krüger', kuerzel: 'MK', email: 'buchhaltung@example.com' };
-  reisen = [['r1', 'Müller Logistik', 'Hamburg', -9, -7, 'Go-Live'], ['r2', 'Messe', 'München', -40, -37, 'Messebesuch'], ['r3', 'Berger Transporte', 'Ulm', -1, 1, 'Schulung Disposition']].map(([id, kunde, ort, a, b, grund]) => ({ id, kunde, ort, name: kunde + ', ' + ort, von: plus(a), vorVon: plus(a + 1), vorBis: plus(b), bis: plus(b), grund }));
-  zeiten = [['r1', 'anreise', -9, '13:00', '18:30', 0], ['r1', 'vorort', -8, '08:00', '16:30', 30], ['r1', 'vorort', -7, '08:00', '13:00', 0], ['r1', 'abreise', -7, '13:30', '19:00', 15], ['r3', 'anreise', -1, '15:00', '17:10', 0]].map(([reiseId, art, d, von, bis, pause], i) => ({ id: 'z' + i, reiseId, art, datum: plus(d), von, bis, pause, notiz: '' }));
+  E = { ...E, name: 'Mara Krüger', kuerzel: 'MK', email: 'buchhaltung@example.com', saetze: [{ ab: '0000-00', satz: 1500 }] };
+  reisen = [['r1', 'Müller Logistik', 'Hamburg', -9, -7, 'Go-Live'], ['r2', 'Berger Transporte', 'München', -40, -37, 'Workshop'], ['r3', 'Berger Transporte', 'Ulm', -1, 1, 'Schulung Disposition'], ['r4', 'Zentrale', 'Kempten', -20, -18, 'Teamtreffen', 'intern']].map(([id, kunde, ort, a, b, grund, typ = 'extern']) => ({ id, typ, kunde, ort, name: kunde + ', ' + ort, von: plus(a), vorVon: plus(a + 1), vorBis: plus(b), bis: plus(b), grund }));
+  zeiten = [['r1', 'anreise', -9, '13:00', '18:30', 0], ['r1', 'vorort', -8, '08:00', '16:30', 30], ['r1', 'vorort', -7, '08:00', '13:00', 0], ['r1', 'abreise', -7, '13:30', '19:00', 15], ['r3', 'anreise', -1, '15:00', '17:10', 0], ['r2', 'anreise', -40, '14:00', '17:30', 0], ['r2', 'vorort', -39, '08:30', '17:00', 45], ['r2', 'vorort', -38, '08:30', '17:00', 45], ['r2', 'vorort', -37, '08:30', '12:30', 0], ['r2', 'abreise', -37, '13:00', '16:30', 0], ['r4', 'anreise', -20, '16:00', '18:00', 0], ['r4', 'vorort', -19, '09:00', '16:00', 60], ['r4', 'vorort', -18, '09:00', '12:00', 0], ['r4', 'abreise', -18, '12:30', '14:30', 0]].map(([reiseId, art, d, von, bis, pause], i) => ({ id: 'z' + i, reiseId, art, datum: plus(d), von, bis, pause, notiz: '', nachgetragenAm: d < -30 ? plus(-30) : '' }));
   versand = [{ id: 'v1', datum: plus(-34), empfaenger: E.email }, { id: 'v2', datum: plus(-28), empfaenger: E.email }, { id: 'v3', datum: plus(-60), empfaenger: E.email }, { id: 'v4', datum: plus(-70), empfaenger: E.email }];
   const roh = [['Hotel Hafenblick', 23800, -7, 'Hotel', 'r1', ''], ['Taxi Nord', 2460, -9, 'Bahn, Flug, Taxi', 'r1', ''], ['Restaurant Elbufer', 8740, -8, 'Essen, Bewirtung', 'r1', ''], ['Parkhaus City', 1800, -2, 'Tanken, Parken', '', ''], ['Bahnfahrt München', 13990, -40, 'Bahn, Flug, Taxi', 'r2', 'v1'], ['Hotel Isartor', 41700, -37, 'Hotel', 'r2', 'v2'], ['Bürobedarf Lang', 3215, -62, 'Material', '', 'v3'], ['Bahnfahrt Ulm', 6480, -75, 'Bahn, Flug, Taxi', '', 'v4']];
   belege = [];

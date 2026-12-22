@@ -1,6 +1,6 @@
 'use strict';
 /* Reisen, Zeiterfassung und Terminabschlussbericht. Wird vor app.js geladen und nutzt dessen Funktionen erst zur Laufzeit. */
-let zeiten = [], berichte = [], briefpapier = null, zMonat = '';
+let zeiten = [], berichte = [], briefpapier = null, zMonat = '', zFilter = 'alle';
 const ART = { anreise: 'Anreise', vorort: 'Vor Ort', abreise: 'Abreise', sonst: 'Büro, Sonstiges' };
 const inMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 // Endet eine Zeit vor ihrem Beginn, zählt sie bis zum Folgetag.
@@ -25,7 +25,13 @@ function reiseTage(r) {
   const rang = { anreise: 0, vorort: 1, sonst: 2, abreise: 3 };
   return tage.sort((x, y) => x.datum.localeCompare(y.datum) || rang[x.art] - rang[y.art] || (x.z?.von || '').localeCompare(y.z?.von || ''));
 }
-const zeitZeile = (t, r, mitReise) => `<li><button class="zeile" data-act="zeit" data-id="${esc(t.z ? t.z.id : ['neu', r?.id || '', t.art, t.datum].join('|'))}"><span><b>${ART[t.art]}</b><small>${wtag(t.datum)}${mitReise && r ? ' · ' + esc(dName(r)) : ''}</small>${t.z ? `<small>${t.z.von} bis ${t.z.bis}${t.z.pause ? ` · ${t.z.pause} min Pause` : ''}${t.z.notiz ? ' · ' + esc(t.z.notiz) : ''}</small>` : ''}</span><span class="betrag">${t.z ? std(dauer(t.z)) : '<small class="eintragen">Eintragen</small>'}</span></button></li>`;
+// Eine Zeit ist offen, bis sie im offiziellen System nachgetragen ist.
+const zOffen = z => !z.nachgetragenAm;
+async function trageNach(l, datum) {
+  l.forEach(z => z.nachgetragenAm = datum);
+  await tx(['zeiten'], s => l.forEach(z => s('zeiten').put(z))).catch(fehlerSpeichern);
+}
+const zeitZeile = (t, r, mitReise, knopf) => `<li class="${knopf ? 'mitknopf' : ''}"><button class="zeile" data-act="zeit" data-id="${esc(t.z ? t.z.id : ['neu', r?.id || '', t.art, t.datum].join('|'))}"><span><b>${ART[t.art]}</b><small>${wtag(t.datum)}${mitReise && r ? ' · ' + esc(dName(r)) : ''}</small>${t.z ? `<small>${t.z.von} bis ${t.z.bis}${t.z.pause ? ` · ${t.z.pause} min Pause` : ''}${t.z.notiz ? ' · ' + esc(t.z.notiz) : ''}</small><small class="st ${zOffen(t.z) ? '' : 'erstattet'}">${zOffen(t.z) ? 'Offen' : 'Nachgetragen am ' + tag(t.z.nachgetragenAm)}</small>` : ''}</span><span class="betrag">${t.z ? std(dauer(t.z)) : '<small class="eintragen">Eintragen</small>'}</span></button>${knopf && t.z && zOffen(t.z) ? `<button class="btn nachtrag" data-act="zNach" data-id="${esc(t.z.id)}" aria-label="${ART[t.z.art]} am ${tag(t.z.datum)} als nachgetragen markieren">Nachgetragen</button>` : ''}</li>`;
 
 const hex = p => `<i class="hex"><svg viewBox="0 0 24 24">${p}</svg></i>`;
 const C_ANSICHT = {
@@ -33,48 +39,54 @@ const C_ANSICHT = {
     const h = iso(), m = h.slice(0, 7), z = zeiten.filter(x => x.datum.startsWith(m)), offen = belege.filter(b => status(b) !== 'erstattet');
     const jetzt = reisen.filter(r => r.von && r.von <= h && h <= r.bis), naechste = reisen.filter(r => r.von > h).sort((a, b) => a.von.localeCompare(b.von))[0];
     const heute = jetzt.flatMap(r => reiseTage(r).filter(t => t.datum === h && !t.z).map(t => zeitZeile(t, r, true)));
-    const kachel = (ziel, icon, titel, wert, info) => `<button class="kachel" data-tab="${ziel}">${hex(icon)}<span><b>${titel}</b><small>${info}</small></span><strong>${wert}</strong></button>`;
+    const kachel = (ziel, icon, titel, wert, info) => `<button class="kachel" data-tab="${ziel}">${hex(icon)}<span><b>${titel}</b><small>${info}</small></span><strong>${wert}</strong></button>`, ext = zeiten.filter(z => z.art !== 'sonst' && z.datum.startsWith(h.slice(0, 4)) && istExtern(zuReise(z)));
     return `<div class="kacheln">
       ${kachel('reisen', '<path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/>', 'Reisen', reisen.length, jetzt.length ? 'Gerade: ' + esc(dName(jetzt[0])) : naechste ? `Nächste: ${esc(dName(naechste))}, ${tag(naechste.von)}` : 'Keine Reise geplant')}
-      ${kachel('zeiten', '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3.5 2"/>', 'Zeiterfassung', std(sumZeit(z)), `${monatName(m)}, davon vor Ort ${std(sumZeit(z.filter(x => x.art === 'vorort')))}`)}
-      ${kachel('uebersicht', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>', 'Spesen', geld(summe(offen)), `${anz(offen.length)} noch nicht erstattet`)}</div>
+      ${kachel('zeiten', '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3.5 2"/>', 'Zeiterfassung', std(sumZeit(z)), `${monatName(m)}${zeiten.some(zOffen) ? `, ${zeiten.filter(zOffen).length} nachzutragen` : ''}`)}
+      ${kachel('uebersicht', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>', 'Spesen', geld(summe(offen)), `${anz(offen.length)} noch nicht erstattet`)}
+      ${kachel('praemie', '<circle cx="12" cy="12" r="8"/><path d="M15.5 8.8a4.4 4.4 0 1 0 0 6.4M7.5 11h5M7.5 13.4h5"/>', 'Außendienstprämie', (E.saetze || []).length ? geld(sumPraemie(praemienZeiten(m))) : '–', (E.saetze || []).length ? `${monatName(m)}, Zeitraum ${apKurz(apJahr(m))}: ${geld(sumPraemie(apZeiten(apJahr(m))))}` : 'Stundensatz fehlt noch')}
+      ${kachel('auswertung', '<path d="M5 20V11M12 20V4M19 20v-6M3 20h18"/>', 'Auswertung', tageText(tageZahl(ext)), `Im Außendienst ${h.slice(0, 4)}`)}</div>
       ${heute.length ? `<h2>Heute noch einzutragen</h2><ul>${heute.join('')}</ul>` : ''}`;
   },
   reisen() {
     const h = iso(), l = [...reisen].sort((a, b) => (b.von || '').localeCompare(a.von || '')), g = [['Aktuell', l.filter(r => r.von && r.von <= h && h <= r.bis)], ['Geplant', l.filter(r => r.von > h).reverse()], ['Abgeschlossen', l.filter(r => !r.von || r.bis < h)]];
-    const zl = r => { const bs = belege.filter(b => b.reiseId === r.id), be = berichte.filter(b => b.reiseId === r.id); return `<li><button class="zeile" data-act="reiseDetail" data-id="${esc(r.id)}"><span><b>${esc(dName(r))}</b><small>${r.von ? tag(r.von) + (r.bis !== r.von ? ' bis ' + tag(r.bis) : '') : 'Ohne Zeitraum'}</small>${be.length ? `<small class="st ${be.some(b => b.unterschrift) ? 'erstattet' : ''}">Bericht ${be.some(b => b.unterschrift) ? 'unterschrieben' : 'im Entwurf'}</small>` : ''}</span><span class="betrag">${std(sumZeit(zReise(r)))}<small style="display:block">${geld(summe(bs))}</small></span></button></li>`; };
+    const zl = r => { const bs = belege.filter(b => b.reiseId === r.id), be = berichte.filter(b => b.reiseId === r.id); return `<li><button class="zeile" data-act="reiseDetail" data-id="${esc(r.id)}"><span><b>${esc(dName(r))}</b><small>${r.von ? tag(r.von) + (r.bis !== r.von ? ' bis ' + tag(r.bis) : '') : 'Ohne Zeitraum'}</small>${istExtern(r) ? '' : '<small>Intern</small>'}${be.length ? `<small class="st ${be.some(b => b.unterschrift) ? 'erstattet' : ''}">Bericht ${be.some(b => b.unterschrift) ? 'unterschrieben' : 'im Entwurf'}</small>` : ''}</span><span class="betrag">${std(sumZeit(zReise(r)))}<small style="display:block">${geld(summe(bs))}</small></span></button></li>`; };
     return `<button class="btn cta voll" data-act="reiseForm">Neue Reise anlegen</button>${l.length ? g.filter(x => x[1].length).map(([t, x]) => `<h2>${t}</h2><ul>${x.map(zl).join('')}</ul>`).join('') : leer('Noch keine Reisen', 'Lege eine Reise mit Kunde, Anreise, Zeit vor Ort und Abreise an. Zeiten, Bericht und Belege gehören dann dazu.')}`;
   },
   zeiten() {
-    zMonat ||= heuteM(); const h = iso(), l = zeiten.filter(z => z.datum.startsWith(zMonat)).sort((a, b) => b.datum.localeCompare(a.datum) || b.von.localeCompare(a.von)), v = l.filter(z => z.art === 'vorort'), f = l.filter(z => z.art === 'anreise' || z.art === 'abreise');
+    zMonat ||= heuteM(); const aktuell = reisen.find(r => r.von && r.von <= iso() && iso() <= r.bis); const h = iso(), l = zeiten.filter(z => z.datum.startsWith(zMonat)).sort((a, b) => b.datum.localeCompare(a.datum) || b.von.localeCompare(a.von)), v = l.filter(z => z.art === 'vorort'), f = l.filter(z => z.art === 'anreise' || z.art === 'abreise');
+    const gezeigt = l.filter(z => zFilter === 'alle' || zOffen(z) === (zFilter === 'offen')), woanders = zeiten.filter(z => zOffen(z) && !z.datum.startsWith(zMonat)).sort((a, b) => a.datum.localeCompare(b.datum));
     const luecken = reisen.flatMap(r => reiseTage(r).filter(t => !t.z && t.datum.startsWith(zMonat) && t.datum <= h).map(t => ({ t, r }))).sort((a, b) => b.t.datum.localeCompare(a.t.datum));
     const kpi = (t, w, s) => `<div><dt>${t}</dt><dd>${w}</dd><small>${s}</small></div>`, tage = x => { const n = new Set(x.map(z => z.datum)).size; return n === 1 ? '1 Tag' : n + ' Tage'; };
     return `<div class="monatswahl"><button data-act="zMonat" data-id="-1" aria-label="Voriger Monat">‹</button><h2>${monatName(zMonat)}</h2><button data-act="zMonat" data-id="1" aria-label="Nächster Monat">›</button></div>
-      <dl class="kpis">${kpi('Gesamt', std(sumZeit(l)), tage(l))}${kpi('Vor Ort', std(sumZeit(v)), tage(v))}${kpi('An- und Abreise', std(sumZeit(f)), f.length === 1 ? '1 Fahrt' : f.length + ' Fahrten')}${kpi('Büro, Sonstiges', std(sumZeit(l) - sumZeit(v) - sumZeit(f)), '')}</dl>
-      <button class="btn cta voll" data-act="zeit" data-id="neu||sonst|${zMonat === h.slice(0, 7) ? h : zMonat + '-01'}">Zeit eintragen</button>
-      ${luecken.length ? `<h2>Fehlt noch</h2><ul>${luecken.map(x => zeitZeile(x.t, x.r, true)).join('')}</ul>` : ''}
-      ${l.length ? `<h2>Eingetragen</h2><ul>${l.map(z => zeitZeile({ art: z.art, datum: z.datum, z }, reisen.find(r => r.id === z.reiseId), true)).join('')}</ul>` : luecken.length ? '' : '<p class="leer" style="color:var(--t2)">In diesem Monat ist keine Zeit eingetragen.</p>'}`;
+      <dl class="kpis">${kpi('Gesamt', std(sumZeit(l)), tage(l))}${kpi('Vor Ort', std(sumZeit(v)), tage(v))}${kpi('An- und Abreise', std(sumZeit(f)), f.length === 1 ? '1 Fahrt' : f.length + ' Fahrten')}${kpi('Prämie', (E.saetze || []).length ? geld(sumPraemie(praemienZeiten(zMonat))) : '–', (E.saetze || []).length ? 'aus Zeit vor Ort' : 'Stundensatz fehlt')}</dl>
+      <button class="btn cta voll" data-act="zeit" data-id="neu|${esc(aktuell?.id || '')}|vorort|${zMonat === h.slice(0, 7) ? h : zMonat + '-01'}">Zeit eintragen</button>
+      ${l.length ? `<div class="filter">${[['alle', 'Alle', l], ['offen', 'Offen', l.filter(zOffen)], ['nach', 'Nachgetragen', l.filter(z => !zOffen(z))]].map(([k, t, x]) => `<button data-act="zFilter" data-id="${k}" aria-pressed="${k === zFilter}">${t} ${x.length}</button>`).join('')}</div>` : ''}
+      ${woanders.length ? `<p class="hinweis">${woanders.length === 1 ? 'Eine offene Zeit liegt' : woanders.length + ' offene Zeiten liegen'} in anderen Monaten.<button class="btn voll" data-act="zSpringe" data-id="${woanders[0].datum.slice(0, 7)}">${monatName(woanders[0].datum.slice(0, 7))} anzeigen</button></p>` : ''}
+      ${luecken.length && zFilter === 'alle' ? `<h2>Fehlt noch</h2><ul>${luecken.map(x => zeitZeile(x.t, x.r, true)).join('')}</ul>` : ''}
+      ${l.length ? `<h2>${{ alle: 'Eingetragen', offen: 'Offen', nach: 'Nachgetragen' }[zFilter]}${gezeigt.length ? ', ' + std(sumZeit(gezeigt)) : ''}</h2>${gezeigt.length ? `<ul>${gezeigt.map(z => zeitZeile({ art: z.art, datum: z.datum, z }, reisen.find(r => r.id === z.reiseId), true, true)).join('')}</ul>` : `<p style="color:var(--t2)">${zFilter === 'offen' ? 'Alles nachgetragen.' : 'Noch nichts nachgetragen.'}</p>`}${zFilter !== 'nach' && gezeigt.filter(zOffen).length > 1 ? `<button class="btn voll" data-act="zNachAlle">Alle ${gezeigt.filter(zOffen).length} offenen als nachgetragen markieren</button>` : ''}` : luecken.length ? '' : '<p class="leer" style="color:var(--t2)">In diesem Monat ist keine Zeit eingetragen.</p>'}`;
   }
 };
 
 /* ---------- Reise ---------- */
 function reiseForm(r, danach, datum = '') {
   const [a, b] = r ? vorOrt(r) : [datum, datum];
-  rette(); oeffneDlg(r ? 'Reise bearbeiten' : 'Neue Reise', `<form id="rf" novalidate>${feld('rkunde', 'Kunde', r?.kunde, 'text', 'autocomplete="off"')}${feld('rort', 'Ort', r?.ort, 'text', 'autocomplete="off" placeholder="z. B. Hamburg"')}
+  rette(); oeffneDlg(r ? 'Reise bearbeiten' : 'Neue Reise', `<form id="rf" novalidate><fieldset class="wahl"><legend>Art der Reise</legend>${[['extern', 'Extern', 'Beim Kunden, mit Prämie'], ['intern', 'Intern', 'Eigener Standort, ohne Prämie']].map(([k, t, i]) => `<label><input type="radio" name="rtyp" value="${k}" ${k === (r?.typ || 'extern') ? 'checked' : ''}><span><b>${t}</b><small>${i}</small></span></label>`).join('')}</fieldset>${feld('rkunde', '<span id="rkl"></span>', r?.kunde, 'text', 'autocomplete="off" list="kundenliste"')}<datalist id="kundenliste">${[...new Map(reisen.filter(x => x.kunde).map(x => [kKey(x), x.kunde])).values()].map(k => `<option value="${esc(k)}">`).join('')}</datalist>${feld('rort', 'Ort', r?.ort, 'text', 'autocomplete="off" placeholder="z. B. Hamburg"')}
     ${feld('rvon', 'Anreise am', r?.von ?? datum, 'date')}<div class="zwei">${feld('ra', 'Vor Ort von', a, 'date')}${feld('rb', 'Vor Ort bis', b, 'date')}</div>${feld('rbis', 'Abreise am', r?.bis ?? datum, 'date')}
     ${feld('rgrund', 'Grund', r?.grund, 'text', 'placeholder="Besuch Kunde"')}<p style="color:var(--t3);margin-top:6px">Der Grund steht auf den Belegen und im Terminabschlussbericht.</p><p class="hinweis rot" id="rfehler" role="alert" hidden></p><button class="btn cta voll">${r ? 'Speichern' : 'Reise erstellen'}</button></form>`, 'Abbrechen');
   delete dlg.dataset.beleg; nachSchliessen = () => danach && setTimeout(danach);
   const ids = ['rvon', 'ra', 'rb', 'rbis'], fest = new Set(ids.filter(i => $('#' + i).value));
   // Noch leere Tage folgen dem davor, so genügt bei einer Tagesreise ein Datum.
   $('#rf').onchange = ev => { const i = ids.indexOf(ev.target.id); if (i < 0) return; fest.add(ids[i]); for (let k = i + 1; k < 4; k++) if (!fest.has(ids[k])) $('#' + ids[k]).value = ev.target.value; };
-  $('#rf').oninput = () => $('#rfehler').hidden = true;
-  $('#rkunde').oninput = () => $('#rgrund').placeholder = 'Besuch Kunde ' + $('#rkunde').value;
+  const intern = () => $('#rf [name=rtyp]:checked').value === 'intern', grundVor = () => (intern() ? 'Interner Termin ' : 'Besuch Kunde ') + $('#rkunde').value.trim();
+  const passe = () => { $('#rfehler').hidden = true; $('#rkl').textContent = intern() ? 'Standort oder Anlass' : 'Kunde'; $('#rgrund').placeholder = grundVor(); }; passe();
+  $('#rf').oninput = passe;
   $('#rf').onsubmit = async ev => {
     ev.preventDefault(); const w = i => $('#' + i).value.trim(), f = t => { $('#rfehler').textContent = t; $('#rfehler').hidden = false; }, d = ids.map(w);
-    if (!w('rkunde')) return f('Bitte gib den Kunden ein.');
+    if (!w('rkunde')) return f(intern() ? 'Bitte gib den Standort oder Anlass ein.' : 'Bitte gib den Kunden ein.');
     if (d.some(x => !x)) return f('Bitte fülle Anreise, Vor Ort und Abreise aus.');
     if (d[0] > d[1] || d[1] > d[2] || d[2] > d[3]) return f('Die Reihenfolge der Tage stimmt nicht: erst Anreise, dann vor Ort, dann Abreise.');
-    const n = Object.assign(r || { id: neueId() }, { kunde: w('rkunde'), ort: w('rort'), name: [w('rkunde'), w('rort')].filter(Boolean).join(', '), von: d[0], vorVon: d[1], vorBis: d[2], bis: d[3], grund: w('rgrund') || 'Besuch Kunde ' + w('rkunde') });
+    const n = Object.assign(r || { id: neueId() }, { typ: intern() ? 'intern' : 'extern', kunde: w('rkunde'), ort: w('rort'), name: [w('rkunde'), w('rort')].filter(Boolean).join(', '), von: d[0], vorVon: d[1], vorBis: d[2], bis: d[3], grund: w('rgrund') || grundVor() });
     if (!r) reisen.push(n); await sichere('reisen', n);
     nachSchliessen = null; danach ? danach(n) : reiseDetail(n);
   };
@@ -84,9 +96,9 @@ function reiseDetail(r) {
   const frei = belege.filter(b => !b.reiseId && status(b) === 'offen' && b.datum && r.von && b.datum >= r.von && b.datum <= r.bis), rest = l.filter(b => status(b) !== 'erstattet');
   const unten = dlg.open && dlg.dataset.reise === r.id ? dlg.scrollTop : 0;
   rette(); oeffneDlg(dName(r), `<dl class="kpis">${[['Anreise', r.von ? tag(r.von) : '–'], ['Abreise', r.bis ? tag(r.bis) : '–']].map(([t, w]) => `<div><dt>${t}</dt><dd style="font-size:17px">${w}</dd></div>`).join('')}<div><dt>Vor Ort</dt><dd>${std(sumZeit(z.filter(x => x.art === 'vorort')))}</dd><small>${a ? tag(a).slice(0, 6) + (e !== a ? ' bis ' + tag(e).slice(0, 6) : '') : ''}</small></div><div><dt>Reisezeit</dt><dd>${std(sumZeit(z.filter(x => x.art === 'anreise' || x.art === 'abreise')))}</dd></div></dl>
-    <p style="padding-top:12px">${esc(r.grund)}</p>
+    <p style="padding-top:12px"><span class="typ">${istExtern(r) ? 'Extern' : 'Intern, ohne Prämie'}</span> ${esc(r.grund)}</p>
     <h2>Zeiten</h2>${r.von ? `<ul>${reiseTage(r).map(t => zeitZeile(t, r)).join('')}</ul>` : '<p style="color:var(--t2)">Trage zuerst über „Bearbeiten“ den Zeitraum ein.</p>'}<button class="btn voll" data-act="zeit" data-id="neu|${esc(r.id)}|vorort|${esc(a || iso())}">Weitere Zeit eintragen</button>
-    <h2>Terminabschlussbericht</h2>${be.length ? `<ul>${be.map(b => `<li><button class="zeile" data-act="bericht" data-id="${esc(b.id)}"><span><b>${esc(bWert(b, 'bezeichnung') || 'Bericht')}</b><small>${esc(bWert(b, 'datum'))}</small><small class="st ${b.unterschrift ? 'erstattet' : ''}">${b.unterschrift ? 'Unterschrieben am ' + tag(b.signiertAm) : 'Entwurf, noch nicht unterschrieben'}</small></span></button></li>`).join('')}</ul>` : ''}<button class="btn ${be.length ? '' : 'haupt'} voll" data-act="berichtNeu" data-id="${esc(r.id)}">${be.length ? 'Weiteren Bericht erstellen' : 'Bericht ausfüllen'}</button>
+    ${!istExtern(r) && !be.length ? '' : '<h2>Terminabschlussbericht</h2>'}${be.length ? `<ul>${be.map(b => `<li><button class="zeile" data-act="bericht" data-id="${esc(b.id)}"><span><b>${esc(bWert(b, 'bezeichnung') || 'Bericht')}</b><small>${esc(bWert(b, 'datum'))}</small><small class="st ${b.unterschrift ? 'erstattet' : ''}">${b.unterschrift ? 'Unterschrieben am ' + tag(b.signiertAm) : 'Entwurf, noch nicht unterschrieben'}</small></span></button></li>`).join('')}</ul>` : ''}${istExtern(r) ? `<button class="btn ${be.length ? '' : 'haupt'} voll" data-act="berichtNeu" data-id="${esc(r.id)}">${be.length ? 'Weiteren Bericht erstellen' : 'Bericht ausfüllen'}</button>` : ''}
     <h2>Spesen: ${anz(l.length)}, ${geld(summe(l))}</h2>${rest.length ? monatWahl('rmonat', rest) + '<p style="color:var(--t3);margin:6px 0">Gilt für alle Belege der Reise, die noch nicht erstattet sind.</p>' : ''}${l.length ? `<ul>${l.map(zeile).join('')}</ul>` : ''}
     ${frei.length ? `<button class="btn voll" data-act="zuordnen" data-id="${esc(r.id)}">${anz(frei.length)} aus dem Zeitraum zuordnen</button>` : ''}
     ${bereit.length ? `<button class="btn haupt voll" data-act="senden" data-id="${esc(r.id)}">${anz(bereit.length)} versenden</button>` : ''}
@@ -97,25 +109,28 @@ function reiseDetail(r) {
 
 /* ---------- Zeit eintragen ---------- */
 function zeitForm(id) {
-  const alt = zeiten.find(z => z.id === id), [, reiseId = '', art = 'sonst', datum = iso()] = alt ? [] : id.split('|');
+  const alt = zeiten.find(z => z.id === id), [, reiseId = '', art = 'vorort', datum = iso()] = alt ? [] : id.split('|');
   // Als Vorschlag dient der letzte Tag vor Ort derselben Reise.
   const vor = !alt && art === 'vorort' && zeiten.filter(z => z.reiseId === reiseId && z.art === 'vorort').sort((a, b) => b.datum.localeCompare(a.datum))[0];
-  const z = alt || { id: neueId(), reiseId, art, datum, von: vor?.von || '', bis: vor?.bis || '', pause: vor?.pause || 0, notiz: '' };
+  const z = alt || { id: neueId(), reiseId, art, datum, von: vor?.von || '', bis: vor?.bis || '', pause: vor?.pause || 0, notiz: '', nachgetragenAm: '' };
   rette(); frageD.innerHTML = `<h2>${alt ? 'Zeit bearbeiten' : 'Zeit eintragen'}</h2><form id="zf" novalidate>
-    <div class="zwei"><label>Art<select id="zart">${Object.entries(ART).map(([k, t]) => `<option value="${k}" ${k === z.art ? 'selected' : ''}>${t}</option>`).join('')}</select></label>${feld('zdatum', 'Tag', z.datum, 'date')}</div>
-    <label>Reise<select id="zreise"><option value="">Keine Reise</option>${reisen.map(r => `<option value="${esc(r.id)}" ${r.id === z.reiseId ? 'selected' : ''}>${esc(dName(r))}</option>`).join('')}</select></label>
+    <div class="zwei"><label>Art<select id="zart">${Object.entries(ART).filter(([k]) => k !== 'sonst' || z.art === 'sonst').map(([k, t]) => `<option value="${k}" ${k === z.art ? 'selected' : ''}>${t}</option>`).join('')}</select></label>${feld('zdatum', 'Tag', z.datum, 'date')}</div>
+    <label>Reise<select id="zreise"><option value="">Auswählen</option>${[...reisen].sort((a, b) => (b.von || '').localeCompare(a.von || '')).map(r => `<option value="${esc(r.id)}" ${r.id === z.reiseId ? 'selected' : ''}>${esc(dName(r))}</option>`).join('')}</select></label>
     <div class="zwei"><div>${feld('zvon', 'Von', z.von, 'time')}<button type="button" class="jetzt" data-jetzt="zvon">Jetzt</button></div><div>${feld('zbis', 'Bis', z.bis, 'time')}<button type="button" class="jetzt" data-jetzt="zbis">Jetzt</button></div></div>
     <div class="zwei">${feld('zpause', 'Pause in Minuten', z.pause || '', 'text', 'inputmode="numeric" placeholder="0"')}${feld('znotiz', 'Notiz', z.notiz)}</div>
-    <p id="zsumme" class="hinweis" role="status"></p><button class="btn cta voll">Speichern</button><div class="reihe">${alt ? '<button type="button" class="btn rot" id="zweg">Löschen</button>' : ''}<button type="button" class="btn" id="zab">Abbrechen</button></div></form>`;
+    <p id="zsumme" class="hinweis" role="status"></p><button class="btn cta voll">Speichern</button>${alt ? `<button type="button" class="btn voll" id="znach">${zOffen(alt) ? 'Als nachgetragen markieren' : 'Wieder auf offen setzen'}</button>` : ''}<div class="reihe">${alt ? '<button type="button" class="btn rot" id="zweg">Löschen</button>' : ''}<button type="button" class="btn" id="zab">Abbrechen</button></div></form>`;
   const lies1 = () => ({ ...z, art: $('#zart').value, datum: $('#zdatum').value, reiseId: $('#zreise').value, von: $('#zvon').value, bis: $('#zbis').value, pause: Math.max(0, parseInt($('#zpause').value, 10) || 0), notiz: $('#znotiz').value.trim() });
-  const pruefe = n => !n.datum ? 'Bitte wähle den Tag.' : !n.von || !n.bis ? 'Bitte trage Beginn und Ende ein.' : n.von === n.bis ? 'Beginn und Ende sind gleich.' : n.pause >= brutto(n) ? 'Die Pause ist länger als die Zeit.' : '';
+  const pruefe = n => !n.reiseId && n.art !== 'sonst' ? (reisen.length ? 'Bitte wähle die Reise.' : 'Lege zuerst eine Reise an.') : !n.datum ? 'Bitte wähle den Tag.' : !n.von || !n.bis ? 'Bitte trage Beginn und Ende ein.' : n.von === n.bis ? 'Beginn und Ende sind gleich.' : n.pause >= brutto(n) ? 'Die Pause ist länger als die Zeit.' : '';
   const zeigeSumme = () => { const n = lies1(), f = pruefe(n); $('#zsumme').textContent = f || std(dauer(n)) + (n.bis < n.von ? ', endet am Folgetag' : ''); };
   const fertig = async (f, t) => { try { await tx(['zeiten'], f); } catch (e) { return fehlerSpeichern(e); } frageD.close(); const r = dlg.open && reisen.find(x => x.id === dlg.dataset.reise); r ? reiseDetail(r) : zeige(); toast(t); };
   zeigeSumme(); $('#zf').oninput = zeigeSumme;
   frageD.querySelectorAll('[data-jetzt]').forEach(k => k.onclick = () => { const d = new Date(); $('#' + k.dataset.jetzt).value = String(d.getHours()).padStart(2, 0) + ':' + String(d.getMinutes()).padStart(2, 0); zeigeSumme(); });
   $('#zab').onclick = () => frageD.close();
+  if (alt) $('#znach').onclick = () => { const n = lies1(), f = pruefe(n); if (f) { $('#zsumme').textContent = f; return $('#zsumme').classList.add('rot'); } Object.assign(alt, n, { nachgetragenAm: zOffen(alt) ? iso() : '' }); fertig(s => s('zeiten').put(alt), zOffen(alt) ? 'Wieder offen' : 'Als nachgetragen gespeichert'); };
   if (alt) $('#zweg').onclick = () => { zeiten = zeiten.filter(x => x.id !== z.id); fertig(s => s('zeiten').delete(z.id), 'Zeit gelöscht'); };
-  $('#zf').onsubmit = ev => { ev.preventDefault(); const n = lies1(), f = pruefe(n); if (f) { $('#zsumme').textContent = f; return $('#zsumme').classList.add('rot'); } alt ? Object.assign(alt, n) : zeiten.push(n); fertig(s => s('zeiten').put(n), 'Zeit gespeichert'); };
+  $('#zf').onsubmit = ev => { ev.preventDefault(); const n = lies1(), f = pruefe(n); if (f) { $('#zsumme').textContent = f; return $('#zsumme').classList.add('rot'); } // Ändert sich eine schon nachgetragene Zeit, muss sie noch einmal nachgetragen werden.
+    const neuOffen = alt && !zOffen(alt) && ['art', 'datum', 'reiseId', 'von', 'bis', 'pause'].some(k => alt[k] !== n[k]); if (neuOffen) n.nachgetragenAm = '';
+    alt ? Object.assign(alt, n) : zeiten.push(n); fertig(s => s('zeiten').put(n), neuOffen ? 'Geändert und wieder auf offen gesetzt' : 'Zeit gespeichert'); };
   frageD.onclose = rette; frageD.showModal();
 }
 
@@ -258,6 +273,9 @@ async function ladePapier(datei) {
 
 const C_AKT = {
   zeit: zeitForm, reiseForm: id => reiseForm(reisen.find(r => r.id === id)), reiseDetail: id => reiseDetail(reisen.find(r => r.id === id)),
+  zFilter: f => { zFilter = f; zeige(); }, zSpringe: m => { zMonat = m; zFilter = 'offen'; zeige(); scrollTo(0, 0); },
+  async zNach(id) { await trageNach(zeiten.filter(z => z.id === id), iso()); zeige(); toast('Als nachgetragen gespeichert'); },
+  async zNachAlle() { const l = zeiten.filter(z => z.datum.startsWith(zMonat) && zOffen(z)); if (!await frage('Alle als nachgetragen markieren?', `${l.length} Zeiten im ${monatName(zMonat)}, zusammen ${std(sumZeit(l))}.`, 'Markieren')) return; await trageNach(l, iso()); zeige(); toast('Als nachgetragen gespeichert'); },
   zMonat: n => { zMonat = monatPlus(+n, zMonat); zeige(); }, papierWahl: () => $('#papier').click(), bericht: id => berichtForm(berichte.find(b => b.id === id)),
   async berichtNeu(id) { const b = { id: neueId(), reiseId: id, felder: {}, themen: [{ t: '', b: '' }], unterschrift: '', signiertAm: '' }; berichte.push(b); await sichere('berichte', b); berichtForm(b); },
   async berichtLoeschen(id) { const b = berichte.find(x => x.id === id); if (!await frage('Bericht löschen?', b.unterschrift ? 'Der unterschriebene Bericht wird endgültig entfernt.' : 'Der Entwurf wird endgültig entfernt.', 'Löschen', true)) return; berichte = berichte.filter(x => x !== b); await tx(['berichte'], s => s('berichte').delete(id)).catch(fehlerSpeichern); const r = reisen.find(x => x.id === b.reiseId); r ? reiseDetail(r) : dlg.close(); },
